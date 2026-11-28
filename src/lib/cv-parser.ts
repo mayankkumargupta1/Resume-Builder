@@ -285,7 +285,8 @@ Parse the following raw CV/Resume text into structured profile JSON. Extract eve
 CRITICAL HYPERLINK RULES:
 - Inspect all markdown hyperlinks (e.g. [Project Alpha](https://github.com/...) or [Portfolio](https://...)) AND any URLs listed under '--- DETECTED PDF HYPERLINKS ---'.
 - Candidate's LinkedIn profile URL -> basics.linkedin
-- Candidate's personal portfolio / website / GitHub profile -> basics.website
+- Candidate's GitHub profile URL -> basics.github
+- Candidate's personal portfolio / website -> basics.website
 - Project repositories or live demo URLs -> projects[i].link (Match each project with its repository, demo, or GitHub link)
 - Certification verification or Credly links -> certifications[i].link
 - mailto: links -> basics.email
@@ -307,6 +308,7 @@ Output strictly valid JSON matching this exact structure:
     "country": "Country",
     "website": "Personal website or portfolio URL",
     "linkedin": "LinkedIn profile URL",
+    "github": "GitHub profile URL",
     "summary": "Professional summary or career overview"
   },
   "skills": [
@@ -441,6 +443,7 @@ function formatParsedJsonToProfile(data: any, rawCvText: string = ""): ProfileDa
       city: String(data.basics.city || "").trim(),
       country: String(data.basics.country || "").trim(),
       linkedin: String(data.basics.linkedin || "").trim(),
+      github: String(data.basics.github || "").trim(),
       summary: String(data.basics.summary || "").trim(),
       showAge: false,
     };
@@ -452,6 +455,11 @@ function formatParsedJsonToProfile(data: any, rawCvText: string = ""): ProfileDa
     if (li) profile.basics.linkedin = li;
   }
 
+  if (!profile.basics.github) {
+    const gh = allUrls.find((u) => /^https?:\/\/(?:www\.)?github\.com\/[a-zA-Z0-9_-]+\/?$/i.test(u));
+    if (gh) profile.basics.github = gh;
+  }
+
   if (!profile.basics.website) {
     const web = allUrls.find(
       (u) =>
@@ -461,8 +469,7 @@ function formatParsedJsonToProfile(data: any, rawCvText: string = ""): ProfileDa
           u.includes(".dev") ||
           u.includes(".me") ||
           u.includes("portfolio") ||
-          u.includes("vercel.app") ||
-          /^https?:\/\/(?:www\.)?github\.com\/[a-zA-Z0-9_-]+\/?$/.test(u))
+          u.includes("vercel.app"))
     );
     if (web) profile.basics.website = web;
   }
@@ -532,6 +539,7 @@ function formatParsedJsonToProfile(data: any, rawCvText: string = ""): ProfileDa
   const projectUrls = allUrls.filter(
     (u) =>
       u !== profile.basics.linkedin &&
+      u !== profile.basics.github &&
       u !== profile.basics.website &&
       !u.includes("linkedin.com") &&
       !u.includes("credly.com")
@@ -718,17 +726,20 @@ export function heuristicCvParser(text: string, baseProfile?: ProfileData): Prof
   const linkedinUrl = allUrls.find((u) => u.includes("linkedin.com/in/"));
   if (linkedinUrl) profile.basics.linkedin = linkedinUrl;
 
+  const githubUrl = allUrls.find((u) => /^https?:\/\/(?:www\.)?github\.com\/[a-zA-Z0-9_-]+\/?$/i.test(u));
+  if (githubUrl) profile.basics.github = githubUrl;
+
   const websiteUrl = allUrls.find(
     (u) =>
       u !== linkedinUrl &&
+      u !== githubUrl &&
       !u.includes("linkedin.com") &&
       !u.includes("credly.com") &&
       (u.includes("github.io") ||
         u.includes(".dev") ||
         u.includes(".me") ||
         u.includes("portfolio") ||
-        u.includes("vercel.app") ||
-        /^https?:\/\/(?:www\.)?github\.com\/[a-zA-Z0-9_-]+\/?$/.test(u))
+        u.includes("vercel.app"))
   );
   if (websiteUrl) profile.basics.website = websiteUrl;
 
@@ -974,6 +985,7 @@ export function heuristicCvParser(text: string, baseProfile?: ProfileData): Prof
   const availableProjectUrls = allUrls.filter(
     (u) =>
       u !== profile.basics.linkedin &&
+      u !== profile.basics.github &&
       u !== profile.basics.website &&
       !u.includes("linkedin.com") &&
       !u.includes("credly.com")

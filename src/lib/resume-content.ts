@@ -12,7 +12,7 @@ export type ResumeContent = {
   headline: string;
   /** The profile photo's data URL, or null when the resume has none (#224). */
   photo: string | null;
-  /** Email, phone, "City, Country", website, LinkedIn and "Age N", whichever are filled in. */
+  /** Email, phone, "City, Country", website, LinkedIn, GitHub and "Age N", whichever are filled in. */
   contacts: string[];
   summary: string;
   experience: {
@@ -87,6 +87,7 @@ export function contactItems(basics: Basics, today = new Date(), labels = ENGLIS
     [basics.city, basics.country].map((part) => part.trim()).filter(Boolean).join(", "),
     basics.website,
     basics.linkedin,
+    basics.github ?? "",
     age === null ? "" : ageLabel(age, labels),
   ]
     .map((item) => item.trim())

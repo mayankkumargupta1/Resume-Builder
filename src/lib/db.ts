@@ -430,6 +430,7 @@ export async function getUserProfile(userId: string): Promise<ProfileData> {
         city: "",
         country: "",
         linkedin: "",
+        github: "",
         summary: "",
         showAge: false,
         ...basics,

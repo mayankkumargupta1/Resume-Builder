@@ -623,6 +623,16 @@ export function CvImportModal({
                       />
                     </div>
                     <div className="flex flex-col gap-1">
+                      <label className="text-xs font-semibold text-muted">GitHub URL</label>
+                      <input
+                        type="text"
+                        value={draftProfile.basics.github}
+                        onChange={(e) => updateBasics("github", e.target.value)}
+                        placeholder="https://github.com/..."
+                        className="rounded-control border border-line-field bg-input px-3 py-2 text-sm text-ink focus:outline-none focus:ring-2 focus:ring-primary/40"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1 sm:col-span-2">
                       <label className="text-xs font-semibold text-muted">Website / Portfolio</label>
                       <input
                         type="text"

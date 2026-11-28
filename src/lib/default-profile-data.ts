@@ -13,6 +13,7 @@ export const DEFAULT_PROFILE_DATA: ProfileData = {
     city: "San Francisco",
     country: "United States",
     linkedin: "https://linkedin.com/in/alexmorgan",
+    github: "https://github.com/alexmorgan",
     summary:
       "Full-stack engineer with 6+ years of experience designing and scaling distributed web architectures and intelligent data pipelines. Deep focus on high-throughput TypeScript, Python, Next.js, and local LLM systems that accelerate engineering throughput and reliability.",
     showAge: false,
@@ -145,6 +146,7 @@ export function createEmptyProfile(name: string = "", email: string = ""): Profi
       city: "",
       country: "",
       linkedin: "",
+      github: "",
       summary: "",
       showAge: false,
     },
