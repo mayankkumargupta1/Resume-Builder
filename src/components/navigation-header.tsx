@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { FileText, User, Sparkles, LogOut, LogIn, Sun, Moon, Shield, Briefcase } from "lucide-react";
+import { FileText, User, Sparkles, LogOut, LogIn, Sun, Moon, Shield, Briefcase, Activity } from "lucide-react";
 import type { ProfileData } from "@/lib/profile";
 import { logoutAction } from "@/app/actions/auth-actions";
 
@@ -41,6 +41,7 @@ export function NavigationHeader({
   const isProfile = pathname.startsWith("/profile");
   const isTailor = pathname.startsWith("/tailor");
   const isApplications = pathname.startsWith("/applications");
+  const isUsage = pathname.startsWith("/usage");
   const isAdminPage = pathname.startsWith("/admin");
   const isAuthPage = pathname === "/login" || pathname === "/signup";
 
@@ -63,10 +64,28 @@ export function NavigationHeader({
       {!isAuthPage ? (
         isAdmin ? (
           <nav className="flex items-center gap-1 rounded-full bg-track/80 p-0.5 border border-line" aria-label="Admin Navigation">
-            <div className="flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold bg-card shadow-xs text-primary">
+            <Link
+              href="/admin"
+              className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold transition-all whitespace-nowrap ${
+                isAdminPage
+                  ? "bg-card shadow-xs text-primary"
+                  : "text-muted hover:text-ink hover:bg-card/40"
+              }`}
+            >
               <Shield className="size-3.5 text-primary" />
               <span>Admin Console</span>
-            </div>
+            </Link>
+            <Link
+              href="/usage"
+              className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-all whitespace-nowrap ${
+                isUsage
+                  ? "bg-card shadow-xs text-primary font-semibold"
+                  : "text-muted hover:text-ink hover:bg-card/40"
+              }`}
+            >
+              <Activity className="size-3.5 text-primary" />
+              <span>Usage</span>
+            </Link>
           </nav>
         ) : (
           <nav className="flex items-center gap-1 rounded-full bg-track/70 p-1 border border-line" aria-label="Main Navigation">
@@ -113,6 +132,17 @@ export function NavigationHeader({
             >
               <Briefcase className="size-3.5 text-primary" />
               <span>Applications</span>
+            </Link>
+            <Link
+              href="/usage"
+              className={`flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-all whitespace-nowrap ${
+                isUsage
+                  ? "bg-card shadow-xs text-primary font-semibold"
+                  : "text-muted hover:text-ink hover:bg-card/40"
+              }`}
+            >
+              <Activity className="size-3.5 text-primary" />
+              <span>Usage</span>
             </Link>
           </nav>
         )

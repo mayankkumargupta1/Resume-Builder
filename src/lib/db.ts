@@ -85,6 +85,32 @@ async function runSchemaAndSeed(): Promise<void> {
       await client.query(
         "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS certifications_json JSONB NOT NULL DEFAULT '[]'::jsonb"
       );
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS token_usage_logs (
+          id TEXT PRIMARY KEY,
+          user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+          operation TEXT NOT NULL,
+          provider TEXT NOT NULL,
+          model TEXT NOT NULL,
+          prompt_tokens INTEGER NOT NULL DEFAULT 0,
+          completion_tokens INTEGER NOT NULL DEFAULT 0,
+          cached_tokens INTEGER NOT NULL DEFAULT 0,
+          reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+          total_tokens INTEGER NOT NULL DEFAULT 0,
+          estimated BOOLEAN NOT NULL DEFAULT FALSE,
+          cost_usd DOUBLE PRECISION,
+          status TEXT NOT NULL DEFAULT 'success',
+          duration_ms INTEGER NOT NULL DEFAULT 0,
+          generation_id TEXT,
+          draft_id TEXT,
+          target_user_id TEXT,
+          metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `);
+      await client.query("CREATE INDEX IF NOT EXISTS idx_token_usage_user_created ON token_usage_logs(user_id, created_at DESC)");
+      await client.query("CREATE INDEX IF NOT EXISTS idx_token_usage_model ON token_usage_logs(model)");
+      await client.query("CREATE INDEX IF NOT EXISTS idx_token_usage_created ON token_usage_logs(created_at DESC)");
 
       await ensureAdminUserWithClient(client);
       await client.query("COMMIT");
@@ -853,4 +879,355 @@ async function ensureAdminUserWithClient(client: Queryable): Promise<UserRecord>
 
 export async function ensureAdminUser(): Promise<UserRecord> {
   return withTransaction((client) => ensureAdminUserWithClient(client));
+}
+
+// ─── Model & Token Consumption Tracking ──────────────────────────────────────
+export interface TokenUsageLogInput {
+  id: string;
+  userId?: string | null;
+  operation: string;
+  provider: string;
+  model: string;
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens?: number;
+  reasoningTokens?: number;
+  totalTokens: number;
+  estimated?: boolean;
+  costUsd?: number | null;
+  status?: "success" | "error";
+  durationMs?: number;
+  generationId?: string | null;
+  draftId?: string | null;
+  targetUserId?: string | null;
+  metadata?: Record<string, unknown>;
+}
+
+export interface TokenUsageLogRow {
+  id: string;
+  userId: string | null;
+  userName: string | null;
+  userEmail: string | null;
+  operation: string;
+  provider: string;
+  model: string;
+  promptTokens: number;
+  completionTokens: number;
+  cachedTokens: number;
+  reasoningTokens: number;
+  totalTokens: number;
+  estimated: boolean;
+  costUsd: number | null;
+  status: string;
+  durationMs: number;
+  generationId: string | null;
+  draftId: string | null;
+  targetUserId: string | null;
+  createdAt: string;
+}
+
+export interface TokenUsageSummaryData {
+  totals: {
+    calls: number;
+    exactCalls: number;
+    estimatedCalls: number;
+    failedCalls: number;
+    promptTokens: number;
+    completionTokens: number;
+    cachedTokens: number;
+    reasoningTokens: number;
+    totalTokens: number;
+    costUsd: number;
+  };
+  todayTotals: {
+    calls: number;
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+    costUsd: number;
+  };
+  byModel: {
+    model: string;
+    provider: string;
+    calls: number;
+    exactCalls: number;
+    estimatedCalls: number;
+    promptTokens: number;
+    completionTokens: number;
+    cachedTokens: number;
+    reasoningTokens: number;
+    totalTokens: number;
+    costUsd: number;
+    lastUsedAt: string;
+  }[];
+  byOperation: {
+    operation: string;
+    calls: number;
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+    costUsd: number;
+  }[];
+  byUser: {
+    userId: string;
+    userName: string;
+    userEmail: string;
+    calls: number;
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+    costUsd: number;
+    lastUsedAt: string;
+  }[];
+  recentLogs: TokenUsageLogRow[];
+}
+
+export async function insertTokenUsageLog(entry: TokenUsageLogInput): Promise<void> {
+  await query(
+    `INSERT INTO token_usage_logs (
+       id, user_id, operation, provider, model,
+       prompt_tokens, completion_tokens, cached_tokens, reasoning_tokens, total_tokens,
+       estimated, cost_usd, status, duration_ms,
+       generation_id, draft_id, target_user_id, metadata_json, created_at
+     ) VALUES (
+       $1, $2, $3, $4, $5,
+       $6, $7, $8, $9, $10,
+       $11, $12, $13, $14,
+       $15, $16, $17, $18::jsonb, NOW()
+     )`,
+    [
+      entry.id,
+      entry.userId ?? null,
+      stripNullBytes(entry.operation),
+      stripNullBytes(entry.provider),
+      stripNullBytes(entry.model),
+      Math.max(0, Math.round(entry.promptTokens)),
+      Math.max(0, Math.round(entry.completionTokens)),
+      Math.max(0, Math.round(entry.cachedTokens ?? 0)),
+      Math.max(0, Math.round(entry.reasoningTokens ?? 0)),
+      Math.max(0, Math.round(entry.totalTokens)),
+      Boolean(entry.estimated),
+      typeof entry.costUsd === "number" && Number.isFinite(entry.costUsd) ? entry.costUsd : null,
+      entry.status ?? "success",
+      Math.max(0, Math.round(entry.durationMs ?? 0)),
+      entry.generationId ?? null,
+      entry.draftId ?? null,
+      entry.targetUserId ?? null,
+      toJsonParam(entry.metadata ?? {}),
+    ]
+  );
+}
+
+export async function getTokenUsageSummary(options: {
+  userId?: string;
+  isAdmin?: boolean;
+  days?: number | null;
+  limit?: number;
+}): Promise<TokenUsageSummaryData> {
+  const { userId, isAdmin = false, days = null, limit = 100 } = options;
+
+  const conditions: string[] = [];
+  const params: unknown[] = [];
+
+  if (!isAdmin || userId) {
+    if (userId) {
+      params.push(userId);
+      conditions.push(`l.user_id = $${params.length}`);
+    }
+  }
+
+  if (typeof days === "number" && Number.isFinite(days) && days > 0) {
+    params.push(Math.round(days));
+    conditions.push(`l.created_at >= NOW() - make_interval(days => $${params.length})`);
+  }
+
+  const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+
+  const totalsRes = await query(
+    `SELECT
+       COUNT(*)::int AS calls,
+       COUNT(*) FILTER (WHERE NOT l.estimated)::int AS exact_calls,
+       COUNT(*) FILTER (WHERE l.estimated)::int AS estimated_calls,
+       COUNT(*) FILTER (WHERE l.status != 'success')::int AS failed_calls,
+       COALESCE(SUM(l.prompt_tokens), 0)::bigint AS prompt_tokens,
+       COALESCE(SUM(l.completion_tokens), 0)::bigint AS completion_tokens,
+       COALESCE(SUM(l.cached_tokens), 0)::bigint AS cached_tokens,
+       COALESCE(SUM(l.reasoning_tokens), 0)::bigint AS reasoning_tokens,
+       COALESCE(SUM(l.total_tokens), 0)::bigint AS total_tokens,
+       COALESCE(SUM(l.cost_usd), 0)::double precision AS cost_usd
+     FROM token_usage_logs l
+     ${whereSql}`,
+    params
+  );
+
+  // Today totals (always scoped to user if non-admin or filtered userId, ignoring days window)
+  const todayConditions: string[] = ["l.created_at >= date_trunc('day', NOW())"];
+  const todayParams: unknown[] = [];
+  if (userId && (!isAdmin || options.userId)) {
+    todayParams.push(userId);
+    todayConditions.push(`l.user_id = $${todayParams.length}`);
+  }
+  const todayRes = await query(
+    `SELECT
+       COUNT(*)::int AS calls,
+       COALESCE(SUM(l.prompt_tokens), 0)::bigint AS prompt_tokens,
+       COALESCE(SUM(l.completion_tokens), 0)::bigint AS completion_tokens,
+       COALESCE(SUM(l.total_tokens), 0)::bigint AS total_tokens,
+       COALESCE(SUM(l.cost_usd), 0)::double precision AS cost_usd
+     FROM token_usage_logs l
+     WHERE ${todayConditions.join(" AND ")}`,
+    todayParams
+  );
+
+  const byModelRes = await query(
+    `SELECT
+       l.model,
+       l.provider,
+       COUNT(*)::int AS calls,
+       COUNT(*) FILTER (WHERE NOT l.estimated)::int AS exact_calls,
+       COUNT(*) FILTER (WHERE l.estimated)::int AS estimated_calls,
+       COALESCE(SUM(l.prompt_tokens), 0)::bigint AS prompt_tokens,
+       COALESCE(SUM(l.completion_tokens), 0)::bigint AS completion_tokens,
+       COALESCE(SUM(l.cached_tokens), 0)::bigint AS cached_tokens,
+       COALESCE(SUM(l.reasoning_tokens), 0)::bigint AS reasoning_tokens,
+       COALESCE(SUM(l.total_tokens), 0)::bigint AS total_tokens,
+       COALESCE(SUM(l.cost_usd), 0)::double precision AS cost_usd,
+       MAX(l.created_at) AS last_used_at
+     FROM token_usage_logs l
+     ${whereSql}
+     GROUP BY l.model, l.provider
+     ORDER BY total_tokens DESC, calls DESC`,
+    params
+  );
+
+  const byOpRes = await query(
+    `SELECT
+       l.operation,
+       COUNT(*)::int AS calls,
+       COALESCE(SUM(l.prompt_tokens), 0)::bigint AS prompt_tokens,
+       COALESCE(SUM(l.completion_tokens), 0)::bigint AS completion_tokens,
+       COALESCE(SUM(l.total_tokens), 0)::bigint AS total_tokens,
+       COALESCE(SUM(l.cost_usd), 0)::double precision AS cost_usd
+     FROM token_usage_logs l
+     ${whereSql}
+     GROUP BY l.operation
+     ORDER BY total_tokens DESC`,
+    params
+  );
+
+  const byUserRes = isAdmin
+    ? await query(
+        `SELECT
+           COALESCE(l.user_id, 'system') AS user_id,
+           COALESCE(u.name, CASE WHEN l.user_id IS NULL THEN 'System / Unscoped' ELSE 'Deleted User' END) AS user_name,
+           COALESCE(u.email, '') AS user_email,
+           COUNT(*)::int AS calls,
+           COALESCE(SUM(l.prompt_tokens), 0)::bigint AS prompt_tokens,
+           COALESCE(SUM(l.completion_tokens), 0)::bigint AS completion_tokens,
+           COALESCE(SUM(l.total_tokens), 0)::bigint AS total_tokens,
+           COALESCE(SUM(l.cost_usd), 0)::double precision AS cost_usd,
+           MAX(l.created_at) AS last_used_at
+         FROM token_usage_logs l
+         LEFT JOIN users u ON l.user_id = u.id
+         ${whereSql}
+         GROUP BY COALESCE(l.user_id, 'system'), u.name, u.email, l.user_id
+         ORDER BY total_tokens DESC`,
+        params
+      )
+    : { rows: [] };
+
+  const safeLimit = Math.min(Math.max(1, Math.round(limit)), 500);
+  const recentParams = [...params, safeLimit];
+  const recentRes = await query(
+    `SELECT
+       l.*,
+       u.name AS user_name,
+       u.email AS user_email
+     FROM token_usage_logs l
+     LEFT JOIN users u ON l.user_id = u.id
+     ${whereSql}
+     ORDER BY l.created_at DESC
+     LIMIT $${recentParams.length}`,
+    recentParams
+  );
+
+  const t = totalsRes.rows[0] || {};
+  const td = todayRes.rows[0] || {};
+
+  return {
+    totals: {
+      calls: Number(t.calls || 0),
+      exactCalls: Number(t.exact_calls || 0),
+      estimatedCalls: Number(t.estimated_calls || 0),
+      failedCalls: Number(t.failed_calls || 0),
+      promptTokens: Number(t.prompt_tokens || 0),
+      completionTokens: Number(t.completion_tokens || 0),
+      cachedTokens: Number(t.cached_tokens || 0),
+      reasoningTokens: Number(t.reasoning_tokens || 0),
+      totalTokens: Number(t.total_tokens || 0),
+      costUsd: Number(t.cost_usd || 0),
+    },
+    todayTotals: {
+      calls: Number(td.calls || 0),
+      promptTokens: Number(td.prompt_tokens || 0),
+      completionTokens: Number(td.completion_tokens || 0),
+      totalTokens: Number(td.total_tokens || 0),
+      costUsd: Number(td.cost_usd || 0),
+    },
+    byModel: byModelRes.rows.map((r: any) => ({
+      model: r.model,
+      provider: r.provider,
+      calls: Number(r.calls || 0),
+      exactCalls: Number(r.exact_calls || 0),
+      estimatedCalls: Number(r.estimated_calls || 0),
+      promptTokens: Number(r.prompt_tokens || 0),
+      completionTokens: Number(r.completion_tokens || 0),
+      cachedTokens: Number(r.cached_tokens || 0),
+      reasoningTokens: Number(r.reasoning_tokens || 0),
+      totalTokens: Number(r.total_tokens || 0),
+      costUsd: Number(r.cost_usd || 0),
+      lastUsedAt: toIsoString(r.last_used_at),
+    })),
+    byOperation: byOpRes.rows.map((r: any) => ({
+      operation: r.operation,
+      calls: Number(r.calls || 0),
+      promptTokens: Number(r.prompt_tokens || 0),
+      completionTokens: Number(r.completion_tokens || 0),
+      totalTokens: Number(r.total_tokens || 0),
+      costUsd: Number(r.cost_usd || 0),
+    })),
+    byUser: byUserRes.rows.map((r: any) => ({
+      userId: r.user_id,
+      userName: r.user_name,
+      userEmail: r.user_email,
+      calls: Number(r.calls || 0),
+      promptTokens: Number(r.prompt_tokens || 0),
+      completionTokens: Number(r.completion_tokens || 0),
+      totalTokens: Number(r.total_tokens || 0),
+      costUsd: Number(r.cost_usd || 0),
+      lastUsedAt: toIsoString(r.last_used_at),
+    })),
+    recentLogs: recentRes.rows.map((r: any) => ({
+      id: r.id,
+      userId: r.user_id ?? null,
+      userName: r.user_name ?? null,
+      userEmail: r.user_email ?? null,
+      operation: r.operation,
+      provider: r.provider,
+      model: r.model,
+      promptTokens: Number(r.prompt_tokens || 0),
+      completionTokens: Number(r.completion_tokens || 0),
+      cachedTokens: Number(r.cached_tokens || 0),
+      reasoningTokens: Number(r.reasoning_tokens || 0),
+      totalTokens: Number(r.total_tokens || 0),
+      estimated: Boolean(r.estimated),
+      costUsd: r.cost_usd !== null && r.cost_usd !== undefined ? Number(r.cost_usd) : null,
+      status: r.status || "success",
+      durationMs: Number(r.duration_ms || 0),
+      generationId: r.generation_id ?? null,
+      draftId: r.draft_id ?? null,
+      targetUserId: r.target_user_id ?? null,
+      createdAt: toIsoString(r.created_at),
+    })),
+  };
 }

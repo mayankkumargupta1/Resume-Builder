@@ -68,6 +68,7 @@ export function JobTailorView({
     candidates.map((c) => c.id)
   );
   const [batchResults, setBatchResults] = useState<any[] | null>(null);
+  const [batchUsage, setBatchUsage] = useState<any | null>(null);
   const [savedFilterUserId, setSavedFilterUserId] = useState<string>("all");
 
   useEffect(() => {
@@ -221,6 +222,7 @@ export function JobTailorView({
 
     setIsCurating(true);
     setBatchResults(null);
+    setBatchUsage(null);
     try {
       const isBatch = candidates.length > 0 && selectedCandidateIds.length > 0;
       const res = await fetch("/api/curate", {
@@ -237,6 +239,7 @@ export function JobTailorView({
       if (data.success) {
         if (data.batch && data.results) {
           setBatchResults(data.results);
+          setBatchUsage(data.tokenUsage || null);
           toast(`Tailored resumes generated for ${data.results.length} candidate(s)!`);
           fetchDrafts();
         } else {
@@ -563,6 +566,15 @@ export function JobTailorView({
                   </h3>
                   <p className="text-xs text-muted">
                     Successfully curated tailored resumes for {batchResults.length} registered candidate(s).
+                    {batchUsage && batchUsage.totalTokens > 0 && (
+                      <>
+                        {" · "}
+                        <Link href="/usage" className="font-medium text-primary hover:underline">
+                          {batchUsage.models?.[0] ? `${batchUsage.models.join(", ")} · ` : ""}
+                          {batchUsage.totalTokens.toLocaleString()} tokens ({batchUsage.promptTokens.toLocaleString()} in / {batchUsage.completionTokens.toLocaleString()} out)
+                        </Link>
+                      </>
+                    )}
                   </p>
                 </div>
               </div>
@@ -668,6 +680,20 @@ export function JobTailorView({
                   {curationResult.analysis.title} · {curationResult.analysis.company}
                 </h3>
                 <p className="text-xs text-muted mt-1">{curationResult.analysis.summary}</p>
+                {curationResult.tokenUsage && curationResult.tokenUsage.totalTokens > 0 && (
+                  <p className="text-[11px] text-muted mt-1.5">
+                    Model:{" "}
+                    <span className="font-mono font-medium text-ink">
+                      {curationResult.tokenUsage.models?.join(", ") || "AI"}
+                    </span>
+                    {" · "}
+                    <Link href="/usage" className="text-primary font-medium hover:underline">
+                      {curationResult.tokenUsage.totalTokens.toLocaleString()} tokens (
+                      {curationResult.tokenUsage.promptTokens.toLocaleString()} in /{" "}
+                      {curationResult.tokenUsage.completionTokens.toLocaleString()} out)
+                    </Link>
+                  </p>
+                )}
               </div>
               <div className="flex flex-col items-end gap-2">
                 <div className="flex items-baseline gap-1.5">

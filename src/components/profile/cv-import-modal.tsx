@@ -58,6 +58,12 @@ export function CvImportModal({
 
   // Review & Confirmation State
   const [draftProfile, setDraftProfile] = useState<ProfileData | null>(null);
+  const [parseUsage, setParseUsage] = useState<{
+    totalTokens: number;
+    promptTokens: number;
+    completionTokens: number;
+    models?: string[];
+  } | null>(null);
   const [activeReviewTab, setActiveReviewTab] = useState<TabType>("basics");
   const [newSkillName, setNewSkillName] = useState("");
   const [newSkillGroup, setNewSkillGroup] = useState("Technical Skills");
@@ -106,6 +112,7 @@ export function CvImportModal({
 
     setIsParsing(true);
     setParseError(null);
+    setParseUsage(null);
 
     try {
       let res: Response;
@@ -130,6 +137,7 @@ export function CvImportModal({
       }
 
       setDraftProfile(data.profile);
+      setParseUsage(data.tokenUsage || null);
       setStep("review");
       toast("CV parsed successfully! Review the extracted data below.");
     } catch (err: any) {
@@ -464,6 +472,20 @@ export function CvImportModal({
         {/* Step 2: Review, Edit & Confirm View */}
         {step === "review" && draftProfile && (
           <div className="flex-1 overflow-hidden flex flex-col">
+            {parseUsage && parseUsage.totalTokens > 0 && (
+              <div className="flex items-center justify-between border-b border-line bg-primary/5 px-6 py-1.5 text-[11px] text-muted">
+                <span>
+                  Parsed with{" "}
+                  <span className="font-mono font-semibold text-ink">
+                    {parseUsage.models?.join(", ") || "AI"}
+                  </span>
+                </span>
+                <span className="tabular-nums font-medium text-ink">
+                  {parseUsage.totalTokens.toLocaleString()} tokens ({parseUsage.promptTokens.toLocaleString()} in /{" "}
+                  {parseUsage.completionTokens.toLocaleString()} out)
+                </span>
+              </div>
+            )}
             {/* Review Section Tabs */}
             <div className="flex items-center gap-1 overflow-x-auto border-b border-line bg-paper/40 px-6 py-2">
               <button

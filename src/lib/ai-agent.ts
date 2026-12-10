@@ -1,5 +1,13 @@
 import type { ProfileData } from "./profile";
 import { generateAtsReport, type AtsReport } from "./ats-engine";
+import {
+  detectProviderName,
+  extractAnthropicUsage,
+  extractOllamaUsage,
+  extractOpenAIUsage,
+  recordTokenUsage,
+  type TokenTrackingContext,
+} from "./token-tracker";
 
 export const DEFAULT_GATEWAY_URL =
   process.env.AI_GATEWAY_URL || "https://api.openai.com/v1";
@@ -48,6 +56,7 @@ export interface AnalyzeAndCurateOptions {
   apiKey?: string;
   baseUrl?: string;
   modelName?: string;
+  tracking?: TokenTrackingContext;
 }
 
 export function resolveModelName(name?: string, baseUrl?: string): string {
@@ -87,18 +96,23 @@ export async function curateResumeForJob(
     apiKey = DEFAULT_GATEWAY_KEY,
     baseUrl = DEFAULT_GATEWAY_URL,
     modelName = DEFAULT_MODEL,
+    tracking,
   } = options;
+
+  const curateTracking: TokenTrackingContext | undefined = tracking
+    ? { ...tracking, operation: "curate_resume" }
+    : { operation: "curate_resume" };
 
   const prompt = buildCurationPrompt(profile, jobText, jobAnalysis);
   let rawJson: string | null = null;
 
   try {
     if (provider === "deepseek" || provider === "gateway" || provider === "openai") {
-      rawJson = await callOpenAICompatible(prompt, apiKey, modelName, baseUrl, true);
+      rawJson = await callOpenAICompatible(prompt, apiKey, modelName, baseUrl, true, curateTracking, provider);
     } else if (provider === "ollama") {
-      rawJson = await callOllama(prompt, modelName || "gemma4:12b");
+      rawJson = await callOllama(prompt, modelName || "gemma4:12b", curateTracking);
     } else if (provider === "anthropic" && apiKey) {
-      rawJson = await callAnthropic(prompt, apiKey, modelName || "claude-3-5-sonnet-latest");
+      rawJson = await callAnthropic(prompt, apiKey, modelName || "claude-3-5-sonnet-latest", curateTracking);
     }
   } catch (error) {
     console.warn("Primary LLM call failed. Attempting fallback:", error);
@@ -112,10 +126,12 @@ export async function curateResumeForJob(
           apiKey,
           fallbackModel,
           baseUrl,
-          false
+          false,
+          curateTracking,
+          provider
         );
       } else {
-        rawJson = await callOllama(prompt, "gemma4:12b");
+        rawJson = await callOllama(prompt, "gemma4:12b", curateTracking);
       }
     } catch (fallbackError) {
       console.warn("Fallback LLM call failed. Using rule-based curation:", fallbackError);
@@ -228,12 +244,16 @@ export async function analyzeJobPosting(
     apiKey?: string;
     baseUrl?: string;
     modelName?: string;
+    tracking?: TokenTrackingContext;
   }
 ): Promise<JobAnalysis> {
   const provider = options?.provider || "gateway";
   const apiKey = options?.apiKey || DEFAULT_GATEWAY_KEY;
   const baseUrl = options?.baseUrl || DEFAULT_GATEWAY_URL;
   const modelName = options?.modelName || DEFAULT_MODEL;
+  const analyzeTracking: TokenTrackingContext = options?.tracking
+    ? { ...options.tracking, operation: "analyze_job" }
+    : { operation: "analyze_job" };
 
   const prompt = `You are an expert ATS recruiter. Analyze this job description and extract the official target job title and hiring company name.
 
@@ -256,11 +276,11 @@ ${jobText.slice(0, 15000)}
   let rawJson: string | null = null;
   try {
     if (provider === "deepseek" || provider === "gateway" || provider === "openai") {
-      rawJson = await callOpenAICompatible(prompt, apiKey, modelName, baseUrl, true);
+      rawJson = await callOpenAICompatible(prompt, apiKey, modelName, baseUrl, true, analyzeTracking, provider);
     } else if (provider === "ollama") {
-      rawJson = await callOllama(prompt, modelName || "gemma4:12b");
+      rawJson = await callOllama(prompt, modelName || "gemma4:12b", analyzeTracking);
     } else if (provider === "anthropic" && apiKey) {
-      rawJson = await callAnthropic(prompt, apiKey, modelName || "claude-3-5-sonnet-latest");
+      rawJson = await callAnthropic(prompt, apiKey, modelName || "claude-3-5-sonnet-latest", analyzeTracking);
     }
   } catch (e) {
     console.warn("LLM analyzeJobPosting failed, falling back to heuristic:", e);
@@ -381,7 +401,9 @@ async function callOpenAICompatible(
   apiKey: string,
   model: string,
   baseUrl: string,
-  requireJsonFormat: boolean = true
+  requireJsonFormat: boolean = true,
+  tracking?: TokenTrackingContext,
+  providerHint: string = "gateway"
 ): Promise<string> {
   if (!apiKey || !baseUrl) {
     throw new Error("AI_GATEWAY_KEY or AI_GATEWAY_URL is not configured.");
@@ -389,6 +411,8 @@ async function callOpenAICompatible(
 
   const actualModel = resolveModelName(model, baseUrl);
   const endpoint = `${baseUrl.replace(/\/+$/, "")}/chat/completions`;
+  const providerName = detectProviderName(providerHint, baseUrl);
+  const startedAt = Date.now();
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 90000);
@@ -404,13 +428,15 @@ async function callOpenAICompatible(
     headers["X-Title"] = "Resume Pipeline";
   }
 
+  const systemPrompt =
+    "You are an elite, ATS-certified technical resume curator and career strategist. You only select authentic candidate data and generate profile summaries. Always output raw JSON only.";
+
   const requestBody: Record<string, unknown> = {
     model: actualModel,
     messages: [
       {
         role: "system",
-        content:
-          "You are an elite, ATS-certified technical resume curator and career strategist. You only select authentic candidate data and generate profile summaries. Always output raw JSON only.",
+        content: systemPrompt,
       },
       { role: "user", content: prompt },
     ],
@@ -434,45 +460,110 @@ async function callOpenAICompatible(
 
     if (!response.ok) {
       const errText = await response.text();
+      await recordTokenUsage(tracking, {
+        provider: providerName,
+        model: actualModel,
+        usage: {
+          promptTokens: 0,
+          completionTokens: 0,
+          cachedTokens: 0,
+          reasoningTokens: 0,
+          totalTokens: 0,
+          estimated: false,
+          costUsd: null,
+        },
+        status: "error",
+        durationMs: Date.now() - startedAt,
+        metadata: { httpStatus: response.status },
+      });
       throw new Error(`AI Gateway HTTP ${response.status}: ${errText}`);
     }
 
     const data = await response.json();
-    return data.choices?.[0]?.message?.content || "";
+    const content = data.choices?.[0]?.message?.content || "";
+    const resolvedModel = String(data.model || actualModel);
+    await recordTokenUsage(tracking, {
+      provider: providerName,
+      model: resolvedModel,
+      usage: extractOpenAIUsage(data, systemPrompt.length + prompt.length, content.length),
+      status: "success",
+      durationMs: Date.now() - startedAt,
+    });
+    return content;
   } catch (err) {
     clearTimeout(timeout);
     throw err;
   }
 }
 
-async function callOllama(prompt: string, model: string): Promise<string> {
+async function callOllama(
+  prompt: string,
+  model: string,
+  tracking?: TokenTrackingContext
+): Promise<string> {
   const host = process.env.OLLAMA_HOST || "http://localhost:11434";
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 60000);
+  const startedAt = Date.now();
 
-  const response = await fetch(`${host}/api/generate`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      model,
-      prompt,
-      stream: false,
-      format: "json",
-    }),
-    signal: controller.signal,
-  });
+  try {
+    const response = await fetch(`${host}/api/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        prompt,
+        stream: false,
+        format: "json",
+      }),
+      signal: controller.signal,
+    });
 
-  clearTimeout(timeout);
+    clearTimeout(timeout);
 
-  if (!response.ok) {
-    throw new Error(`Ollama HTTP error ${response.status}`);
+    if (!response.ok) {
+      await recordTokenUsage(tracking, {
+        provider: "ollama",
+        model,
+        usage: {
+          promptTokens: 0,
+          completionTokens: 0,
+          cachedTokens: 0,
+          reasoningTokens: 0,
+          totalTokens: 0,
+          estimated: false,
+          costUsd: null,
+        },
+        status: "error",
+        durationMs: Date.now() - startedAt,
+        metadata: { httpStatus: response.status },
+      });
+      throw new Error(`Ollama HTTP error ${response.status}`);
+    }
+
+    const data = await response.json();
+    const content = String(data.response || "");
+    await recordTokenUsage(tracking, {
+      provider: "ollama",
+      model: String(data.model || model),
+      usage: extractOllamaUsage(data, prompt.length, content.length),
+      status: "success",
+      durationMs: Date.now() - startedAt,
+    });
+    return content;
+  } catch (err) {
+    clearTimeout(timeout);
+    throw err;
   }
-
-  const data = await response.json();
-  return data.response;
 }
 
-async function callAnthropic(prompt: string, apiKey: string, model: string): Promise<string> {
+async function callAnthropic(
+  prompt: string,
+  apiKey: string,
+  model: string,
+  tracking?: TokenTrackingContext
+): Promise<string> {
+  const startedAt = Date.now();
   const response = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: {
@@ -488,11 +579,35 @@ async function callAnthropic(prompt: string, apiKey: string, model: string): Pro
   });
 
   if (!response.ok) {
+    await recordTokenUsage(tracking, {
+      provider: "anthropic",
+      model,
+      usage: {
+        promptTokens: 0,
+        completionTokens: 0,
+        cachedTokens: 0,
+        reasoningTokens: 0,
+        totalTokens: 0,
+        estimated: false,
+        costUsd: null,
+      },
+      status: "error",
+      durationMs: Date.now() - startedAt,
+      metadata: { httpStatus: response.status },
+    });
     throw new Error(`Anthropic HTTP error ${response.status}`);
   }
 
   const data = await response.json();
-  return data.content[0]?.text || "";
+  const content = data.content[0]?.text || "";
+  await recordTokenUsage(tracking, {
+    provider: "anthropic",
+    model: String(data.model || model),
+    usage: extractAnthropicUsage(data, prompt.length, content.length),
+    status: "success",
+    durationMs: Date.now() - startedAt,
+  });
+  return content;
 }
 
 function extractJson(str: string): any {

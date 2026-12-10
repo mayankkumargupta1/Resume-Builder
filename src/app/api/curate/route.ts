@@ -5,6 +5,7 @@ import { getOptionalUser } from "@/lib/auth";
 import { saveTailoredDraft, getUserById } from "@/lib/db";
 import { loadProfile } from "@/lib/profile-store";
 import type { ProfileData } from "@/lib/profile";
+import { summarizeTokenUsage, type TokenUsageRecord } from "@/lib/token-tracker";
 
 export async function POST(req: Request) {
   try {
@@ -36,15 +37,21 @@ export async function POST(req: Request) {
 
     // ─── Batch Curation across Multiple Candidates (1-Click) ────────────────
     if (Array.isArray(targetUserIds) && targetUserIds.length > 0) {
+      const generationId = `gen_${crypto.randomBytes(8).toString("hex")}`;
+      const batchUsageRecords: TokenUsageRecord[] = [];
+
       // 1. Analyze the job posting once to guarantee identical title and company across all candidates
       const sharedAnalysis = await analyzeJobPosting(jobText, {
         provider: provider || "gateway",
         apiKey,
         modelName,
+        tracking: {
+          userId: user.id,
+          operation: "analyze_job",
+          generationId,
+          onUsage: (r) => batchUsageRecords.push(r),
+        },
       });
-
-      // 2. Assign ONE unique generation ID for this run
-      const generationId = `gen_${crypto.randomBytes(8).toString("hex")}`;
 
       const results = await Promise.allSettled(
         targetUserIds.map(async (candidateId) => {
@@ -53,6 +60,7 @@ export async function POST(req: Request) {
             throw new Error(`Candidate ${candidateId} not found`);
           }
           const candidateProfile = await loadProfile(candidateId);
+          const candidateUsage: TokenUsageRecord[] = [];
           const { analysis, tailored } = await curateResumeForJob({
             profile: candidateProfile,
             jobText,
@@ -60,6 +68,16 @@ export async function POST(req: Request) {
             provider: provider || "gateway",
             apiKey,
             modelName,
+            tracking: {
+              userId: user.id,
+              operation: "curate_resume",
+              generationId,
+              targetUserId: candidateId,
+              onUsage: (r) => {
+                candidateUsage.push(r);
+                batchUsageRecords.push(r);
+              },
+            },
           });
 
           const draftId = await saveTailoredDraft(candidateId, {
@@ -84,6 +102,7 @@ export async function POST(req: Request) {
             analysis: sharedAnalysis,
             tailored,
             matchScore: tailored.matchScore,
+            tokenUsage: summarizeTokenUsage(candidateUsage),
           };
         })
       );
@@ -101,6 +120,7 @@ export async function POST(req: Request) {
         results: successful,
         totalRequested: targetUserIds.length,
         totalSucceeded: successful.length,
+        tokenUsage: summarizeTokenUsage(batchUsageRecords),
       });
     }
 
@@ -122,15 +142,23 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: "Profile data is required." }, { status: 400 });
     }
 
+    const generationId = `gen_${crypto.randomBytes(8).toString("hex")}`;
+    const singleUsageRecords: TokenUsageRecord[] = [];
+
     const { analysis, tailored } = await curateResumeForJob({
       profile: candidateProfile,
       jobText,
       provider: provider || "gateway",
       apiKey,
       modelName,
+      tracking: {
+        userId: user.id,
+        operation: "curate_resume",
+        generationId,
+        targetUserId: uid,
+        onUsage: (r) => singleUsageRecords.push(r),
+      },
     });
-
-    const generationId = `gen_${crypto.randomBytes(8).toString("hex")}`;
 
     // Persist the curated resume and the full job description in PostgreSQL for tracking
     const draftId = await saveTailoredDraft(uid, {
@@ -153,6 +181,7 @@ export async function POST(req: Request) {
       targetUserId: uid,
       analysis,
       tailored,
+      tokenUsage: summarizeTokenUsage(singleUsageRecords),
     });
   } catch (error: any) {
     console.error("Curation API error:", error);

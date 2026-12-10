@@ -17,6 +17,12 @@ import {
   DEFAULT_MODEL,
   resolveModelName,
 } from "@/lib/ai-agent";
+import {
+  detectProviderName,
+  extractOpenAIUsage,
+  recordTokenUsage,
+  type TokenTrackingContext,
+} from "@/lib/token-tracker";
 
 /**
  * Extracts plain text along with embedded hyperlinks from an uploaded CV file buffer.
@@ -237,7 +243,8 @@ function extractAllUrlsFromText(text: string): string[] {
  */
 export async function parseCvToProfile(
   cvText: string,
-  baseProfile?: ProfileData
+  baseProfile?: ProfileData,
+  tracking?: TokenTrackingContext
 ): Promise<ProfileData> {
   const cleanText = cvText.trim();
   if (!cleanText) {
@@ -259,7 +266,7 @@ export async function parseCvToProfile(
   let aiResult: ProfileData | null = null;
   if (DEFAULT_GATEWAY_KEY) {
     try {
-      aiResult = await callAiParser(cleanText);
+      aiResult = await callAiParser(cleanText, tracking);
     } catch (err) {
       console.warn("AI CV parser failed, falling back to heuristic parser:", err);
     }
@@ -275,9 +282,17 @@ export async function parseCvToProfile(
 
 // ─── AI Parser Implementation ────────────────────────────────────────────────
 
-async function callAiParser(cvText: string): Promise<ProfileData | null> {
+async function callAiParser(
+  cvText: string,
+  tracking?: TokenTrackingContext
+): Promise<ProfileData | null> {
   const endpoint = `${DEFAULT_GATEWAY_URL.replace(/\/+$/, "")}/chat/completions`;
   const actualModel = resolveModelName(DEFAULT_MODEL, DEFAULT_GATEWAY_URL);
+  const providerName = detectProviderName("gateway", DEFAULT_GATEWAY_URL);
+  const startedAt = Date.now();
+  const parseTracking: TokenTrackingContext = tracking
+    ? { ...tracking, operation: "parse_cv" }
+    : { operation: "parse_cv" };
 
   const prompt = `You are an expert resume parsing engine.
 Parse the following raw CV/Resume text into structured profile JSON. Extract every experience, project, skill, education, language, and certification accurately.
@@ -381,6 +396,9 @@ Output strictly valid JSON matching this exact structure:
     headers["X-Title"] = "Resume Pipeline";
   }
 
+  const systemPrompt =
+    "You are a specialized CV/Resume parser. You convert unstructured resumes into complete, high-fidelity JSON. Return raw JSON only.";
+
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 90000);
 
@@ -393,8 +411,7 @@ Output strictly valid JSON matching this exact structure:
         messages: [
           {
             role: "system",
-            content:
-              "You are a specialized CV/Resume parser. You convert unstructured resumes into complete, high-fidelity JSON. Return raw JSON only.",
+            content: systemPrompt,
           },
           { role: "user", content: prompt },
         ],
@@ -409,11 +426,34 @@ Output strictly valid JSON matching this exact structure:
 
     if (!response.ok) {
       const errText = await response.text();
+      await recordTokenUsage(parseTracking, {
+        provider: providerName,
+        model: actualModel,
+        usage: {
+          promptTokens: 0,
+          completionTokens: 0,
+          cachedTokens: 0,
+          reasoningTokens: 0,
+          totalTokens: 0,
+          estimated: false,
+          costUsd: null,
+        },
+        status: "error",
+        durationMs: Date.now() - startedAt,
+        metadata: { httpStatus: response.status },
+      });
       throw new Error(`AI Gateway HTTP ${response.status}: ${errText}`);
     }
 
     const data = await response.json();
     const content = data.choices?.[0]?.message?.content || "";
+    await recordTokenUsage(parseTracking, {
+      provider: providerName,
+      model: String(data.model || actualModel),
+      usage: extractOpenAIUsage(data, systemPrompt.length + prompt.length, content.length),
+      status: "success",
+      durationMs: Date.now() - startedAt,
+    });
     const parsed = parseJsonResiliently(content);
     if (!parsed) return null;
 

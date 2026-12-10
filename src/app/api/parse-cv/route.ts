@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getOptionalUser } from "@/lib/auth";
 import { extractCvTextFromFile, parseCvToProfile } from "@/lib/cv-parser";
+import { summarizeTokenUsage, type TokenUsageRecord } from "@/lib/token-tracker";
 
 export const maxDuration = 120; // 2 minutes max for LLM parsing
 
@@ -52,13 +53,19 @@ export async function POST(req: Request) {
       );
     }
 
-    const parsedProfile = await parseCvToProfile(cvText);
+    const usageRecords: TokenUsageRecord[] = [];
+    const parsedProfile = await parseCvToProfile(cvText, undefined, {
+      userId: user.id,
+      operation: "parse_cv",
+      onUsage: (r) => usageRecords.push(r),
+    });
 
     return NextResponse.json({
       success: true,
       profile: parsedProfile,
       originalFileName,
       extractedSnippet: cvText.slice(0, 300),
+      tokenUsage: summarizeTokenUsage(usageRecords),
     });
   } catch (error: any) {
     console.error("Error in /api/parse-cv:", error);

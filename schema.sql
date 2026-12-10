@@ -85,3 +85,30 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_custom_themes_user_id ON custom_themes(user_id);
 CREATE INDEX IF NOT EXISTS idx_tailored_drafts_user_id ON tailored_drafts(user_id);
 CREATE INDEX IF NOT EXISTS idx_tailored_drafts_user_created ON tailored_drafts(user_id, created_at DESC);
+
+-- 7. LLM Model & Token Consumption Audit Log
+CREATE TABLE IF NOT EXISTS token_usage_logs (
+  id TEXT PRIMARY KEY,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  operation TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  prompt_tokens INTEGER NOT NULL DEFAULT 0,
+  completion_tokens INTEGER NOT NULL DEFAULT 0,
+  cached_tokens INTEGER NOT NULL DEFAULT 0,
+  reasoning_tokens INTEGER NOT NULL DEFAULT 0,
+  total_tokens INTEGER NOT NULL DEFAULT 0,
+  estimated BOOLEAN NOT NULL DEFAULT FALSE,
+  cost_usd DOUBLE PRECISION,
+  status TEXT NOT NULL DEFAULT 'success',
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  generation_id TEXT,
+  draft_id TEXT,
+  target_user_id TEXT,
+  metadata_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_token_usage_user_created ON token_usage_logs(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_token_usage_model ON token_usage_logs(model);
+CREATE INDEX IF NOT EXISTS idx_token_usage_created ON token_usage_logs(created_at DESC);
