@@ -53,6 +53,8 @@ export const themeFieldsSchema = z.object({
   entryStyle: z.enum(["INLINE", "STACKED"]).optional(),
   pipeContacts: z.boolean().optional(),
   bulletSkills: z.boolean().optional(),
+  linkStyle: z.enum(["URL", "EMBEDDED"]).optional(),
+  jakeStyle: z.boolean().optional(),
 });
 export type ThemeFields = z.output<typeof themeFieldsSchema>;
 
@@ -71,11 +73,11 @@ export const themeFileSchema = z.object({
 
 /** What an exported theme file holds. */
 export function themeFile(theme: ThemeData) {
-  const { name, headFont, bodyFont, accent, layout, align, headingStyle, density, headerStyle, sidebarStyle, dateStyle, photoShape, photoPosition } = theme;
+  const { name, headFont, bodyFont, accent, layout, align, headingStyle, density, headerStyle, sidebarStyle, dateStyle, photoShape, photoPosition, entryStyle, pipeContacts, bulletSkills, linkStyle, jakeStyle } = theme;
   return {
     format: THEME_FILE_FORMAT,
     version: THEME_FILE_VERSION,
-    theme: { name, headFont, bodyFont, accent, layout, align, headingStyle, density, headerStyle, sidebarStyle, dateStyle, photoShape, photoPosition },
+    theme: { name, headFont, bodyFont, accent, layout, align, headingStyle, density, headerStyle, sidebarStyle, dateStyle, photoShape, photoPosition, entryStyle, pipeContacts, bulletSkills, linkStyle, jakeStyle },
   };
 }
 

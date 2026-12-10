@@ -3,7 +3,7 @@ import { Fragment, type CSSProperties, type ReactNode } from "react";
 import type { PaperSize } from "@/lib/enums";
 import { cn } from "@/lib/cn";
 import { hasRightToLeft, type TextDirection } from "@/lib/document-language";
-import { CONTACT_SEPARATOR } from "@/lib/resume-content";
+import { CONTACT_SEPARATOR, type ContactEntry } from "@/lib/resume-content";
 import { PAPER_SIZES, SIDEBAR, type ResolvedTheme } from "@/lib/themes";
 
 import styles from "./document.module.css";
@@ -50,6 +50,7 @@ function themeClasses(theme: ResolvedTheme) {
     theme.timeline && styles.timeline,
     theme.heading.marker === "bar" && styles.headingBar,
     theme.heading.marker === "band" && styles.headingBand,
+    theme.jakeStyle && styles.jake,
   );
 }
 
@@ -125,14 +126,40 @@ export function Contact({ children }: { children: string }) {
   return <bdi dir={hasRightToLeft(children) ? undefined : "ltr"}>{children}</bdi>;
 }
 
+/** A structured contact item, clickable when it has an href and showing a short label when embedded. */
+export function ContactItemView({ item, embedLinks = false }: { item: string | ContactEntry; embedLinks?: boolean }) {
+  if (typeof item === "string") return <Contact>{item}</Contact>;
+  const display = embedLinks && item.label ? item.label : item.text;
+  if (!item.href) return <Contact>{display}</Contact>;
+  const isExternal = item.href.startsWith("http://") || item.href.startsWith("https://");
+  return (
+    <a
+      href={item.href}
+      target={isExternal ? "_blank" : undefined}
+      rel={isExternal ? "noreferrer" : undefined}
+      className={embedLinks && item.kind !== "email" ? styles.embeddedLink : styles.contactLink}
+    >
+      <Contact>{display}</Contact>
+    </a>
+  );
+}
+
 /** Contact details on one line, separated by "  ·  " or custom separator. */
-export function ContactLine({ items, separator = CONTACT_SEPARATOR }: { items: string[]; separator?: string }) {
+export function ContactLine({
+  items,
+  separator = CONTACT_SEPARATOR,
+  embedLinks = false,
+}: {
+  items: (string | ContactEntry)[];
+  separator?: string;
+  embedLinks?: boolean;
+}) {
   return (
     <p className={styles.contactLine}>
       {items.map((item, index) => (
         <Fragment key={index}>
           {index > 0 && separator}
-          <Contact>{item}</Contact>
+          <ContactItemView item={item} embedLinks={embedLinks} />
         </Fragment>
       ))}
     </p>

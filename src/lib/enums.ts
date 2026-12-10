@@ -14,6 +14,7 @@ export enum ThemeFont {
   SPACE_GROTESK = "SPACE_GROTESK",
   PLEX_MONO = "PLEX_MONO",
   JETBRAINS_MONO = "JETBRAINS_MONO",
+  COMPUTER_MODERN = "COMPUTER_MODERN",
 }
 
 export enum ThemeLayout {

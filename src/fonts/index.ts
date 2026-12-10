@@ -144,6 +144,19 @@ export const jetbrainsMono = localFont({
   preload: false,
 });
 
+export const computerModern = localFont({
+  src: [
+    { path: "./computer-modern/cmu-serif-500-roman.woff2", weight: "400", style: "normal" },
+    { path: "./computer-modern/cmu-serif-500-italic.woff2", weight: "400", style: "italic" },
+    { path: "./computer-modern/cmu-serif-700-roman.woff2", weight: "700", style: "normal" },
+    { path: "./computer-modern/cmu-serif-700-italic.woff2", weight: "700", style: "italic" },
+  ],
+  variable: "--typeface-computer-modern",
+  fallback: ["Georgia", "Times New Roman", "serif"],
+  adjustFontFallback: "Times New Roman",
+  preload: false,
+});
+
 // Fallbacks for the scripts the theme fonts don't cover, so documents in
 // Greek, Arabic, Persian, Hindi, Chinese, Japanese or Korean never depend on
 // the fonts a system happens to have (E5-8). Each face only claims its own
@@ -253,6 +266,7 @@ export const fontVariables = [
   workSans,
   spaceGrotesk,
   jetbrainsMono,
+  computerModern,
   greekSerif,
   greekSans,
   plexSansArabic,

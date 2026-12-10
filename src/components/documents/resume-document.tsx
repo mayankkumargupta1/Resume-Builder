@@ -1,16 +1,17 @@
 import { Fragment, type CSSProperties, type ReactNode } from "react";
 
 import { CitationText } from "@/components/citation";
+import { publicationHref } from "@/lib/citation";
 import { PhotoPosition, PhotoShape, type PaperSize, type ThemeLayout } from "@/lib/enums";
 import { cn } from "@/lib/cn";
 import { documentLabels } from "@/lib/document-labels";
 import { documentLanguage } from "@/lib/document-language";
 import type { ProfileData } from "@/lib/profile";
-import { resumeContent, type ResumeContent, type ResumeOptions } from "@/lib/resume-content";
+import { displayLink, resumeContent, type ResumeContent, type ResumeOptions } from "@/lib/resume-content";
 import { skillLine } from "@/lib/skill-groups";
 import { PHOTO_SHAPES, resolveTheme, type ThemeData } from "@/lib/themes";
 
-import { Contact, ContactLine, DocumentPage, DocumentSection, plainUnit, type UnitRenderer } from "./document-page";
+import { Contact, ContactItemView, ContactLine, DocumentPage, DocumentSection, plainUnit, type UnitRenderer } from "./document-page";
 import styles from "./document.module.css";
 
 type ResumeDocumentProps = ResumeOptions & {
@@ -54,12 +55,12 @@ export function ResumeDocument({ theme, profile, paper, layout, language, render
 
   const sidebar = [
     position === PhotoPosition.SIDEBAR && photo("sidebar"),
-    resolved.split && content.contacts.length > 0 && (
+    resolved.split && content.contactEntries.length > 0 && (
       <DocumentSection key="contact" title={labels.contact}>
         <ul className={styles.contactList}>
-          {content.contacts.map((item, index) => (
+          {content.contactEntries.map((item, index) => (
             <li key={index}>
-              <Contact>{item}</Contact>
+              <ContactItemView item={item} embedLinks={resolved.embedLinks} />
             </li>
           ))}
         </ul>
@@ -92,7 +93,14 @@ export function ResumeDocument({ theme, profile, paper, layout, language, render
   const main = [
     content.summary && (
       <DocumentSection key="summary" title={labels.profile}>
-        {renderUnit({ id: "summary", children: <p className={styles.summary}>{content.summary}</p> })}
+        {renderUnit({
+          id: "summary",
+          children: (
+            <p className={styles.summary}>
+              <LinkedText text={content.summary} embedLinks={resolved.embedLinks} />
+            </p>
+          ),
+        })}
       </DocumentSection>
     ),
     content.experience.length > 0 && (
@@ -110,13 +118,18 @@ export function ResumeDocument({ theme, profile, paper, layout, language, render
                   dates={role.dates}
                   timeline={resolved.timeline}
                   stacked={resolved.stackedEntries}
+                  jake={resolved.jakeStyle}
                 />
               ),
               children: (
                 <>
-                  {role.descriptor && <p className={styles.descriptor}>{role.descriptor}</p>}
-                  {role.bullets.length > 0 && <BulletList bullets={role.bullets} />}
-                  {role.skills.length > 0 && (
+                  {role.descriptor && (
+                    <p className={styles.descriptor}>
+                      <LinkedText text={role.descriptor} embedLinks={resolved.embedLinks} />
+                    </p>
+                  )}
+                  {role.bullets.length > 0 && <BulletList bullets={role.bullets} embedLinks={resolved.embedLinks} />}
+                  {!resolved.jakeStyle && role.skills.length > 0 && (
                     <p className={styles.entrySkills}>
                       <span className={styles.accent}>{`${labels.skills} · `}</span>
                       {role.skills.join(", ")}
@@ -131,34 +144,75 @@ export function ResumeDocument({ theme, profile, paper, layout, language, render
     ),
     content.projects.length > 0 && (
       <DocumentSection key="projects" title={labels.projects}>
-        {content.projects.map((project) => (
-          <Fragment key={project.id}>
-            {renderUnit({
-              id: `project:${project.id}`,
-              className: styles.entry,
-              head: (
-                <EntryHead
-                  title={project.name}
-                  at={project.link && <Contact>{project.link}</Contact>}
-                  dates={project.dates}
-                  timeline={resolved.timeline}
-                  stacked={resolved.stackedEntries}
-                />
-              ),
-              children: (
-                <>
-                  {project.bullets.length > 0 && <BulletList bullets={project.bullets} />}
-                  {project.skills.length > 0 && (
-                    <p className={styles.entrySkills}>
-                      <span className={styles.accent}>{`${labels.skills} · `}</span>
-                      {project.skills.join(", ")}
+        {content.projects.map((project) => {
+          const linkedName =
+            resolved.embedLinks && project.href ? (
+              <ExternalLink href={project.href} className={styles.embeddedLink}>
+                {project.name}
+              </ExternalLink>
+            ) : (
+              project.name
+            );
+          const linkNode =
+            !resolved.embedLinks && project.link ? (
+              project.href ? (
+                <ExternalLink href={project.href} className={styles.link}>
+                  <Contact>{project.link}</Contact>
+                </ExternalLink>
+              ) : (
+                <Contact>{project.link}</Contact>
+              )
+            ) : undefined;
+
+          return (
+            <Fragment key={project.id}>
+              {renderUnit({
+                id: `project:${project.id}`,
+                className: styles.entry,
+                head: resolved.jakeStyle ? (
+                  <div className={styles.entryHead}>
+                    <p>
+                      <span className={styles.entryTitle}>{linkedName}</span>
+                      {linkNode && (
+                        <>
+                          {" — "}
+                          {linkNode}
+                        </>
+                      )}
+                      {project.skills.length > 0 && (
+                        <>
+                          {" | "}
+                          <span className={styles.entryRole}>{project.skills.join(", ")}</span>
+                        </>
+                      )}
                     </p>
-                  )}
-                </>
-              ),
-            })}
-          </Fragment>
-        ))}
+                    {project.dates && <span className={styles.dates}>{project.dates}</span>}
+                  </div>
+                ) : (
+                  <EntryHead
+                    title={linkedName}
+                    at={linkNode}
+                    dates={project.dates}
+                    timeline={resolved.timeline}
+                    stacked={resolved.stackedEntries}
+                    primaryFirst
+                  />
+                ),
+                children: (
+                  <>
+                    {project.bullets.length > 0 && <BulletList bullets={project.bullets} embedLinks={resolved.embedLinks} />}
+                    {!resolved.jakeStyle && project.skills.length > 0 && (
+                      <p className={styles.entrySkills}>
+                        <span className={styles.accent}>{`${labels.skills} · `}</span>
+                        {project.skills.join(", ")}
+                      </p>
+                    )}
+                  </>
+                ),
+              })}
+            </Fragment>
+          );
+        })}
       </DocumentSection>
     ),
     content.education.length > 0 && (
@@ -176,6 +230,8 @@ export function ResumeDocument({ theme, profile, paper, layout, language, render
                   dates={entry.dates}
                   timeline={resolved.timeline}
                   stacked={resolved.stackedEntries}
+                  jake={resolved.jakeStyle}
+                  education
                 />
               ),
               children: entry.notes && (
@@ -183,11 +239,17 @@ export function ResumeDocument({ theme, profile, paper, layout, language, render
                   <ul className={styles.bullets}>
                     {entry.notes.split("\n").filter(Boolean).map((bullet, index) => {
                       const cleanBullet = bullet.trimStart().replace(/^[•\-\*◦o]\s*/, "");
-                      return <li key={index}>{cleanBullet}</li>;
+                      return (
+                        <li key={index}>
+                          <LinkedText text={cleanBullet} embedLinks={resolved.embedLinks} />
+                        </li>
+                      );
                     })}
                   </ul>
                 ) : (
-                  <p className={styles.muted}>{entry.notes}</p>
+                  <p className={styles.muted}>
+                    <LinkedText text={entry.notes} embedLinks={resolved.embedLinks} />
+                  </p>
                 )
               ),
             })}
@@ -198,36 +260,50 @@ export function ResumeDocument({ theme, profile, paper, layout, language, render
     (content.certifications?.length > 0 || content.publications?.length > 0) && (
       <DocumentSection key="certifications" title={labels.certifications || labels.publications || "Certifications"}>
         {content.certifications && content.certifications.length > 0
-          ? content.certifications.map((entry) => (
-              <Fragment key={entry.id}>
-                {renderUnit({
-                  id: `certification:${entry.id}`,
-                  className: styles.entry,
-                  head: (
-                    <EntryHead
-                      title={entry.name}
-                      at={entry.issuer}
-                      dates={entry.dates}
-                      timeline={resolved.timeline}
-                      stacked={resolved.stackedEntries}
-                    />
-                  ),
-                  children: entry.link && (
-                    <p className={styles.muted}>
-                      {entry.href ? (
-                        <a href={entry.href} target="_blank" rel="noreferrer" className={styles.link}>
-                          <Contact>{entry.link}</Contact>
-                        </a>
-                      ) : (
-                        <span className={styles.link}>
-                          <Contact>{entry.link}</Contact>
-                        </span>
-                      )}
-                    </p>
-                  ),
-                })}
-              </Fragment>
-            ))
+          ? content.certifications.map((entry) => {
+              const linkedCertName =
+                resolved.embedLinks && entry.href ? (
+                  <ExternalLink href={entry.href} className={styles.embeddedLink}>
+                    {entry.name}
+                  </ExternalLink>
+                ) : (
+                  entry.name
+                );
+
+              return (
+                <Fragment key={entry.id}>
+                  {renderUnit({
+                    id: `certification:${entry.id}`,
+                    className: styles.entry,
+                    head: (
+                      <EntryHead
+                        title={linkedCertName}
+                        at={entry.issuer}
+                        dates={entry.dates}
+                        timeline={resolved.timeline}
+                        stacked={resolved.stackedEntries}
+                        jake={resolved.jakeStyle}
+                        primaryFirst
+                      />
+                    ),
+                    children:
+                      !resolved.embedLinks && entry.link ? (
+                        <p className={styles.muted}>
+                          {entry.href ? (
+                            <ExternalLink href={entry.href} className={styles.link}>
+                              <Contact>{entry.link}</Contact>
+                            </ExternalLink>
+                          ) : (
+                            <span className={styles.link}>
+                              <Contact>{entry.link}</Contact>
+                            </span>
+                          )}
+                        </p>
+                      ) : null,
+                  })}
+                </Fragment>
+              );
+            })
           : content.publications.map((entry) => (
               <Fragment key={entry.id}>
                 {renderUnit({
@@ -240,9 +316,16 @@ export function ResumeDocument({ theme, profile, paper, layout, language, render
                         <>
                           {" "}
                           {entry.href ? (
-                            <a href={entry.href} target="_blank" rel="noreferrer" className={styles.link}>
-                              <Contact>{entry.link}</Contact>
-                            </a>
+                            <ExternalLink
+                              href={entry.href}
+                              className={resolved.embedLinks ? styles.embeddedLink : styles.link}
+                            >
+                              {resolved.embedLinks ? (
+                                entry.link.startsWith("doi.org") ? "[DOI]" : "[Link]"
+                              ) : (
+                                <Contact>{entry.link}</Contact>
+                              )}
+                            </ExternalLink>
                           ) : (
                             <span className={styles.link}>
                               <Contact>{entry.link}</Contact>
@@ -287,10 +370,11 @@ export function ResumeDocument({ theme, profile, paper, layout, language, render
     <>
       <h1 className={styles.name}>{content.name}</h1>
       {content.headline && <p className={styles.headline}>{content.headline}</p>}
-      {!resolved.split && content.contacts.length > 0 && (
+      {!resolved.split && content.contactEntries.length > 0 && (
         <ContactLine
-          items={content.contacts}
+          items={content.contactEntries}
           separator={resolved.pipeContacts ? " | " : undefined}
+          embedLinks={resolved.embedLinks}
         />
       )}
     </>
@@ -346,10 +430,61 @@ const breakAfterDash = (dates: string) =>
     .map((part) => part.replaceAll(" ", " "))
     .join(" – ");
 
+function ExternalLink({ href, className, children }: { href: string; className?: string; children: ReactNode }) {
+  return (
+    <a href={href} target="_blank" rel="noreferrer" className={className}>
+      {children}
+    </a>
+  );
+}
+
+const PROSE_LINK_RE = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'")\]])/gi;
+
+function shortLinkLabel(url: string): string {
+  const lower = url.toLowerCase();
+  if (lower.includes("github.com/")) return "GitHub";
+  if (lower.includes("linkedin.com/")) return "LinkedIn";
+  try {
+    return new URL(url).hostname.replace(/^www\./i, "");
+  } catch {
+    return displayLink(url);
+  }
+}
+
+/** Renders prose with markdown `[label](url)` links and bare `http(s)://...` URLs as clickable links. */
+function LinkedText({ text, embedLinks }: { text: string; embedLinks: boolean }) {
+  const parts: ReactNode[] = [];
+  let lastIndex = 0;
+
+  for (const match of text.matchAll(PROSE_LINK_RE)) {
+    const start = match.index ?? 0;
+    if (start > lastIndex) parts.push(text.slice(lastIndex, start));
+
+    const label = match[1];
+    const rawUrl = match[2] ?? match[3];
+    const href = rawUrl ? publicationHref(rawUrl) : null;
+
+    if (href) {
+      const display = label ?? (embedLinks ? shortLinkLabel(href) : displayLink(rawUrl));
+      parts.push(
+        <ExternalLink key={`${start}-${href}`} href={href} className={styles.embeddedLink}>
+          {display}
+        </ExternalLink>,
+      );
+    } else {
+      parts.push(match[0]);
+    }
+    lastIndex = start + match[0].length;
+  }
+
+  if (lastIndex < text.length) parts.push(text.slice(lastIndex));
+  return parts.length === 0 ? text : <>{parts}</>;
+}
+
 /**
  * Formats a list of bullets with support for nested sub-bullets.
  */
-function BulletList({ bullets }: { bullets: string[] }) {
+function BulletList({ bullets, embedLinks }: { bullets: string[]; embedLinks: boolean }) {
   return (
     <ul className={styles.bullets}>
       {bullets.map((bullet, index) => {
@@ -361,7 +496,7 @@ function BulletList({ bullets }: { bullets: string[] }) {
         const text = bullet.trimStart().replace(/^[•\-\*◦o]\s*/, "");
         return (
           <li key={index} className={cn(isSub && styles.subBullet)}>
-            {text}
+            <LinkedText text={text} embedLinks={embedLinks} />
           </li>
         );
       })}
@@ -377,6 +512,10 @@ function BulletList({ bullets }: { bullets: string[] }) {
  * For stacked/corporate themes:
  * Row 1: Company/Org (bold) <---> Dates (bold)
  * Row 2: Title/Role (italic) <---> Location (regular)
+ *
+ * For Jake's Resume:
+ * Experience: Row 1: Role (bold) <---> Dates; Row 2: Company (italic) <---> Location (italic)
+ * Education:  Row 1: School (bold) <---> Location; Row 2: Degree (italic) <---> Dates (italic)
  */
 function EntryHead({
   title,
@@ -385,23 +524,65 @@ function EntryHead({
   dates,
   timeline,
   stacked,
+  jake,
+  education,
+  primaryFirst,
 }: {
-  title: string;
+  title: ReactNode;
   at?: ReactNode;
   location?: ReactNode;
   dates: string;
   timeline: boolean;
   stacked?: boolean;
+  jake?: boolean;
+  education?: boolean;
+  primaryFirst?: boolean;
 }) {
   const datesSpan = dates && (
-    <span className={cn(styles.dates, stacked && styles.datesBold)}>
+    <span className={cn(styles.dates, stacked && !jake && styles.datesBold)}>
       {timeline ? breakAfterDash(dates) : dates}
     </span>
   );
 
   if (stacked) {
-    const org = at || title;
-    const roleOrDegree = at ? title : null;
+    if (jake) {
+      if (education) {
+        return (
+          <div className={styles.stackedEntryHead}>
+            <div className={styles.entryRow}>
+              <span className={styles.entryCompany}>{at || title}</span>
+              {location ? <span className={styles.entryLocation}>{location}</span> : datesSpan}
+            </div>
+            {(at || (location && datesSpan)) && (
+              <div className={styles.entryRowSub}>
+                <span className={styles.entryRole}>{at ? title : null}</span>
+                {location && dates ? <span className={styles.entryRole}>{dates}</span> : null}
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      const primary = primaryFirst ? title : title || at;
+      const secondary = primaryFirst ? at : title ? at : null;
+      return (
+        <div className={styles.stackedEntryHead}>
+          <div className={styles.entryRow}>
+            <span className={styles.entryCompany}>{primary}</span>
+            {datesSpan}
+          </div>
+          {(secondary || location) && (
+            <div className={styles.entryRowSub}>
+              {secondary ? <span className={styles.entryRole}>{secondary}</span> : <span />}
+              {location && <span className={cn(styles.entryLocation, styles.entryRole)}>{location}</span>}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const org = primaryFirst ? title : at || title;
+    const roleOrDegree = primaryFirst ? at : at ? title : null;
 
     return (
       <div className={styles.stackedEntryHead}>

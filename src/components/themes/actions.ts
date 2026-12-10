@@ -36,6 +36,8 @@ const themeSchema = z.object({
   entryStyle: z.enum(["INLINE", "STACKED"]).optional(),
   pipeContacts: z.boolean().optional(),
   bulletSkills: z.boolean().optional(),
+  linkStyle: z.enum(["URL", "EMBEDDED"]).optional(),
+  jakeStyle: z.boolean().optional(),
 });
 
 export const setBaseTheme = action(z.object({ id: z.string() }), async ({ id }) => {

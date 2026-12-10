@@ -38,6 +38,8 @@ export type ThemeData = {
   entryStyle?: "INLINE" | "STACKED";
   pipeContacts?: boolean;
   bulletSkills?: boolean;
+  linkStyle?: "URL" | "EMBEDDED";
+  jakeStyle?: boolean;
 };
 
 /** What a theme that doesn't say otherwise has: the look of the first six built-ins. */
@@ -50,6 +52,8 @@ export const THEME_STYLE_DEFAULTS = {
   entryStyle: "INLINE",
   pipeContacts: false,
   bulletSkills: false,
+  linkStyle: "URL",
+  jakeStyle: false,
 } satisfies Partial<ThemeData>;
 type StyleField = keyof typeof THEME_STYLE_DEFAULTS;
 
@@ -58,6 +62,7 @@ export const BUILT_IN_THEMES: ThemeData[] = (
   [
     { id: "editorial", name: "Editorial", headFont: "NEWSREADER", bodyFont: "GEIST", accent: "#7a3b2e", layout: "SINGLE", align: "LEFT", headingStyle: "PLAIN", density: "REGULAR" },
     { id: "classic", name: "Classic", headFont: "GARAMOND", bodyFont: "GARAMOND", accent: "#1d1c1a", layout: "SINGLE", align: "CENTER", headingStyle: "RULE", density: "REGULAR", photoPosition: "ABOVE_NAME" },
+    { id: "jake", name: "Jake's Resume", headFont: "COMPUTER_MODERN", bodyFont: "COMPUTER_MODERN", accent: "#1d1c1a", layout: "SINGLE", align: "CENTER", headingStyle: "RULE_CAPS", density: "COMPACT", entryStyle: "STACKED", pipeContacts: true, linkStyle: "EMBEDDED", jakeStyle: true },
     { id: "corporate", name: "Corporate", headFont: "GARAMOND", bodyFont: "GARAMOND", accent: "#1d1c1a", layout: "SINGLE", align: "LEFT", headingStyle: "RULE_CAPS", density: "COMPACT", entryStyle: "STACKED", pipeContacts: true, bulletSkills: true },
     { id: "modern", name: "Modern", headFont: "GEIST", bodyFont: "GEIST", accent: "#2f5d8a", layout: "SPLIT", align: "LEFT", headingStyle: "CAPS", density: "REGULAR", photoShape: "ROUNDED", photoPosition: "SIDEBAR" },
     { id: "minimal", name: "Minimal", headFont: "PLEX_SANS", bodyFont: "PLEX_SANS", accent: "#6f6a62", layout: "SINGLE", align: "LEFT", headingStyle: "CAPS", density: "AIRY", photoShape: "SQUARE" },
@@ -104,6 +109,7 @@ export const THEME_FONTS: Record<ThemeFont, { label: string; family: string; ser
   [ThemeFont.SPACE_GROTESK]: { label: "Space Grotesk", family: "var(--typeface-space-grotesk)", serif: false },
   [ThemeFont.PLEX_MONO]: { label: "Plex Mono", family: "var(--typeface-plex-mono)", serif: false },
   [ThemeFont.JETBRAINS_MONO]: { label: "JetBrains Mono", family: "var(--typeface-jetbrains-mono)", serif: false },
+  [ThemeFont.COMPUTER_MODERN]: { label: "Computer Modern", family: "var(--typeface-computer-modern)", serif: true },
 };
 
 /**
@@ -184,9 +190,9 @@ export const DENSITIES: Record<
   Density,
   { label: string; paddingY: number; paddingX: number; gap: number; fontSize: number; lineHeight: number; itemGap: number }
 > = {
-  [Density.COMPACT]: { label: "Compact", paddingY: 38, paddingX: 42, gap: 14, fontSize: 9.5, lineHeight: 1.42, itemGap: 7 },
-  [Density.REGULAR]: { label: "Regular", paddingY: 50, paddingX: 54, gap: 20, fontSize: 10.5, lineHeight: 1.5, itemGap: 10 },
-  [Density.AIRY]: { label: "Airy", paddingY: 62, paddingX: 64, gap: 26, fontSize: 10.5, lineHeight: 1.65, itemGap: 13 },
+  [Density.COMPACT]: { label: "Compact", paddingY: 26, paddingX: 30, gap: 9, fontSize: 9.5, lineHeight: 1.26, itemGap: 4.5 },
+  [Density.REGULAR]: { label: "Regular", paddingY: 36, paddingX: 40, gap: 13, fontSize: 10, lineHeight: 1.34, itemGap: 6.5 },
+  [Density.AIRY]: { label: "Airy", paddingY: 46, paddingX: 50, gap: 18, fontSize: 10.2, lineHeight: 1.44, itemGap: 9 },
 };
 
 export const LAYOUTS: Record<ThemeLayout, { label: string }> = {
@@ -244,7 +250,12 @@ export const PHOTO_POSITIONS: Record<PhotoPosition, { label: string }> = {
 };
 
 /** The sidebar layout's column width and the gap next to it. */
-export const SIDEBAR = { width: 150, gap: 28 };
+export const SIDEBAR = { width: 150, gap: 22 };
+
+export const LINK_STYLES: Record<"URL" | "EMBEDDED", { label: string }> = {
+  URL: { label: "Show full URL" },
+  EMBEDDED: { label: "Embed in text" },
+};
 
 /**
  * A theme font as documents use it. The script fonts come first (each only
@@ -263,6 +274,7 @@ function documentFamily(font: ThemeFont): string {
 export function resolveTheme(theme: ThemeData, layout: ThemeLayout = theme.layout) {
   const split = hasSidebar(layout);
   const serifHeading = THEME_FONTS[theme.headFont].serif;
+  const jakeStyle = Boolean(theme.jakeStyle || theme.id === "jake");
   return {
     /** A sidebar layout, the sidebar on either side. */
     split,
@@ -285,11 +297,13 @@ export function resolveTheme(theme: ThemeData, layout: ThemeLayout = theme.layou
     onAccent: contrastRatio(theme.accent, "#ffffff") >= contrastRatio(theme.accent, INK) ? "#ffffff" : INK,
     heading: HEADING_STYLES[theme.headingStyle],
     density: DENSITIES[theme.density],
-    name: serifHeading ? { size: 30, weight: 500 } : { size: 25, weight: 600 },
-    stackedEntries: (theme as any).entryStyle === "STACKED" || theme.id === "corporate",
-    pipeContacts: Boolean((theme as any).pipeContacts || theme.id === "corporate"),
-    bulletSkills: Boolean((theme as any).bulletSkills || theme.id === "corporate"),
+    name: jakeStyle ? { size: 24, weight: 700 } : serifHeading ? { size: 26, weight: 500 } : { size: 23, weight: 600 },
+    stackedEntries: theme.entryStyle === "STACKED" || theme.id === "corporate" || jakeStyle,
+    pipeContacts: Boolean(theme.pipeContacts || theme.id === "corporate" || jakeStyle),
+    bulletSkills: Boolean(theme.bulletSkills || theme.id === "corporate"),
     otherSectionTitle: theme.id === "corporate",
+    embedLinks: (theme.linkStyle ?? (jakeStyle ? "EMBEDDED" : "URL")) === "EMBEDDED",
+    jakeStyle,
   };
 }
 export type ResolvedTheme = ReturnType<typeof resolveTheme>;

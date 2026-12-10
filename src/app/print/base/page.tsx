@@ -18,7 +18,7 @@ export default async function PrintBaseResumePage() {
   const paper = settings.paper === "A4" ? PaperSize.A4 : PaperSize.LETTER;
 
   return (
-    <div className="flex justify-center bg-white min-h-screen p-8 print:p-0">
+    <div className="flex justify-center bg-white min-h-screen p-8 print:block print:min-h-0 print:p-0">
       <style>{printCss(theme, paper)}</style>
       <ResumeDocument
         theme={theme}

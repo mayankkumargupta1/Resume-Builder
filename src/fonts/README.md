@@ -19,6 +19,7 @@ All fonts are licensed under the SIL Open Font License 1.1; each folder has its 
 | `work-sans` | Work Sans | variable 100–900 | `ofl/worksans/WorkSans[wght].ttf` |
 | `space-grotesk` | Space Grotesk | variable 300–700 | `ofl/spacegrotesk/SpaceGrotesk[wght].ttf` |
 | `jetbrains-mono` | JetBrains Mono | variable 100–800 | `ofl/jetbrainsmono/JetBrainsMono[wght].ttf` |
+| `computer-modern` | CMU Serif (Computer Modern) | 400 (500 roman/italic), 700 (roman/italic) | `computer-modern` (CMU Serif, SIL OFL) |
 | `ibm-plex-sans-arabic` | IBM Plex Sans Arabic | 400, 500, 600 | `ofl/ibmplexsansarabic/IBMPlexSansArabic-{Regular,Medium,SemiBold}.ttf` |
 | `ibm-plex-sans-devanagari` | IBM Plex Sans Devanagari | 400, 500, 600 | `ofl/ibmplexsansdevanagari/IBMPlexSansDevanagari-{Regular,Medium,SemiBold}.ttf` |
 | `ibm-plex-sans-jp` | IBM Plex Sans JP | 400, 500, 600 | `ofl/ibmplexsansjp/IBMPlexSansJP-{Regular,Medium,SemiBold}.ttf` |
