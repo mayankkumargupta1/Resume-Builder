@@ -48,12 +48,27 @@ export async function PATCH(req: Request) {
     }
 
     const body = await req.json();
-    const { id, status, notes, title, company } = body;
+    const { id, status, notes, title, company, units, themeId, theme_id, paper, language, layout } = body;
     if (!id) {
       return NextResponse.json({ success: false, error: "Draft ID required" }, { status: 400 });
     }
 
-    const ok = await updateTailoredDraft(user.id, id, { status, notes, title, company }, true);
+    const ok = await updateTailoredDraft(
+      user.id,
+      id,
+      {
+        status,
+        notes,
+        title,
+        company,
+        units,
+        theme_id: themeId !== undefined ? themeId : theme_id,
+        paper,
+        language,
+        layout,
+      },
+      true
+    );
     if (!ok) {
       return NextResponse.json({ success: false, error: "Failed to update draft or draft not found." }, { status: 404 });
     }

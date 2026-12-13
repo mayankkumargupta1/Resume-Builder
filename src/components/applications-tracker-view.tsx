@@ -21,11 +21,10 @@ import { generateAtsReport } from "@/lib/ats-engine";
 import { PageHeader } from "@/components/page-header";
 import { toast } from "@/components/toast";
 import { Button, buttonClassName } from "@/components/ui/button";
-import { DocumentPreview } from "@/components/documents/document-preview";
-import { ResumeDocument } from "@/components/documents/resume-document";
+import { ResumeWorkspace, type TailoredDraftPatch } from "@/components/resume-workspace";
 import { PaperSize } from "@/lib/enums";
 import type { ProfileData } from "@/lib/profile";
-import { PAPER_SIZES, type ThemeData } from "@/lib/themes";
+import type { ThemeData } from "@/lib/themes";
 import type { TailoredDraftRecord } from "@/lib/db";
 
 export type ApplicationsTrackerProps = {
@@ -82,15 +81,6 @@ export function ApplicationsTrackerView({
   useEffect(() => {
     setDrafts(initialDrafts);
   }, [initialDrafts]);
-
-  // Preview styling state
-  const [activeThemeId, setActiveThemeId] = useState(baseThemeId);
-  const [paper, setPaper] = useState<PaperSize>(initialPaper);
-
-  const activeTheme = useMemo(
-    () => themes.find((t) => t.id === activeThemeId) || themes[0],
-    [themes, activeThemeId]
-  );
 
   // Cache candidate profiles to switch instantly without redundant fetches
   const [profileCache, setProfileCache] = useState<Record<string, ProfileData>>(() => {
@@ -548,132 +538,68 @@ export function ApplicationsTrackerView({
         )}
       </div>
 
-      {/* ─── Clean Resume Preview Modal ──────────────────────────────────── */}
+      {/* ─── Full Tailored Resume Studio Modal ───────────────────────────── */}
       {previewDraft && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-paper/95 backdrop-blur-md">
-          {/* Minimal Preview Header */}
-          <div className="flex h-14 shrink-0 items-center justify-between border-b border-line bg-card px-6">
-            <div className="flex items-center gap-3 min-w-0">
-              <button
-                type="button"
-                onClick={() => setPreviewDraft(null)}
-                className="flex items-center gap-1 rounded-control border border-line px-2.5 py-1.5 text-xs text-muted hover:text-ink hover:bg-hover transition-colors cursor-pointer shrink-0"
-              >
-                <X className="size-4" />
-                <span>Close</span>
-              </button>
+        <div className="fixed inset-0 z-50 flex flex-col bg-paper overflow-hidden">
+          <ResumeWorkspace
+            key={previewDraft.id}
+            profile={activeProfile}
+            themes={themes}
+            baseThemeId={previewDraft.theme_id || baseThemeId}
+            paper={(previewDraft.paper || initialPaper) === "A4" ? PaperSize.A4 : PaperSize.LETTER}
+            includeReferences={includeReferences}
+            language={
+              previewDraft.language !== undefined && previewDraft.language !== null
+                ? previewDraft.language
+                : language
+            }
+            initialLayout={previewDraft.layout ?? null}
+            tailoredDraftId={previewDraft.id}
+            tailoredUnits={previewDraft.units}
+            tailoredTarget={{
+              title: cleanJobTitle(previewDraft.title),
+              company: previewDraft.company || "Target Company",
+            }}
+            onClose={() => setPreviewDraft(null)}
+            onDraftPatched={(patch: TailoredDraftPatch) => {
+              setDrafts((prev) =>
+                prev.map((d) => (d.id === previewDraft.id ? { ...d, ...patch } : d))
+              );
+              setPreviewDraft((prev) => (prev ? { ...prev, ...patch } : prev));
+            }}
+            headerExtra={
+              <div className="flex items-center gap-2 flex-wrap">
+                {siblingDrafts.length > 1 && (
+                  <div className="flex items-center gap-1 bg-surface p-0.5 rounded-control border border-line shrink-0">
+                    {siblingDrafts.map((d) => (
+                      <button
+                        key={d.id}
+                        type="button"
+                        onClick={() => handleSelectPreviewDraft(d)}
+                        className={`px-2 py-0.5 text-xs rounded-[5px] font-medium transition-all cursor-pointer ${
+                          previewDraft.id === d.id
+                            ? "bg-primary text-on-primary font-semibold shadow-xs"
+                            : "text-muted hover:text-ink"
+                        }`}
+                      >
+                        {d.userName || "Candidate"} ({d.match_score}%)
+                      </button>
+                    ))}
+                  </div>
+                )}
 
-              <div className="h-4 w-px bg-line shrink-0" />
-
-              <span className="font-serif font-bold text-ink truncate">
-                {cleanJobTitle(previewDraft.title)}
-              </span>
-              {previewDraft.company && previewDraft.company !== "Target Company" && (
-                <span className="text-xs text-muted shrink-0">at {previewDraft.company}</span>
-              )}
-              {previewDraft.userName && (
-                <span className="rounded-full bg-primary/10 text-primary border border-primary/20 px-2.5 py-0.5 text-xs font-semibold flex items-center gap-1 shrink-0">
-                  <Users className="size-3" />
-                  <span>{previewDraft.userName}</span>
-                </span>
-              )}
-
-              {/* Sibling candidates switcher within the same generation */}
-              {siblingDrafts.length > 1 && (
-                <div className="flex items-center gap-1 bg-surface p-0.5 rounded-control border border-line shrink-0">
-                  {siblingDrafts.map((d) => (
-                    <button
-                      key={d.id}
-                      type="button"
-                      onClick={() => handleSelectPreviewDraft(d)}
-                      className={`px-2 py-0.5 text-xs rounded-[5px] font-medium transition-all cursor-pointer ${
-                        previewDraft.id === d.id
-                          ? "bg-primary text-on-primary font-semibold shadow-xs"
-                          : "text-muted hover:text-ink"
-                      }`}
-                    >
-                      {d.userName || "Candidate"} ({d.match_score}%)
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Controls */}
-            <div className="flex items-center gap-3 shrink-0">
-              {/* Theme Picker */}
-              <select
-                aria-label="Theme"
-                value={activeThemeId}
-                onChange={(e) => setActiveThemeId(e.target.value)}
-                className="rounded border border-line bg-surface px-2.5 py-1 text-xs text-ink focus:outline-none cursor-pointer"
-              >
-                {themes.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-
-              {/* Paper Size */}
-              <div className="flex gap-1 rounded-control border border-line bg-surface p-0.5">
-                {(["LETTER", "A4"] as PaperSize[]).map((p) => (
-                  <button
-                    key={p}
-                    type="button"
-                    onClick={() => setPaper(p)}
-                    className={`rounded-[5px] px-2 py-0.5 text-xs font-medium cursor-pointer ${
-                      paper === p
-                        ? "bg-primary text-on-primary font-semibold"
-                        : "text-muted hover:text-ink"
-                    }`}
-                  >
-                    {p === "LETTER" ? "Letter" : "A4"}
-                  </button>
-                ))}
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setSelectedReportDraft(previewDraft)}
+                  className="flex items-center gap-1.5 cursor-pointer"
+                >
+                  <BarChart3 className="size-3.5 text-primary" />
+                  <span>ATS Report</span>
+                </Button>
               </div>
-
-              {/* ATS Diagnostic Report */}
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setSelectedReportDraft(previewDraft)}
-                className="flex items-center gap-1.5 cursor-pointer"
-              >
-                <BarChart3 className="size-3.5 text-primary" />
-                <span>ATS Report</span>
-              </Button>
-
-              {/* Direct PDF Download */}
-              <a
-                href={`/api/export-pdf?type=tailored&id=${previewDraft.id}`}
-                download
-                className={buttonClassName("primary", "sm") + " flex items-center gap-1.5 cursor-pointer shadow-raised"}
-              >
-                <Download className="size-3.5" />
-                <span>Download PDF</span>
-              </a>
-            </div>
-          </div>
-
-          {/* Document Canvas */}
-          <div className="flex-1 overflow-auto bg-surface p-6 flex justify-center">
-            <DocumentPreview
-              label={activeTheme.name}
-              meta={(pages) =>
-                `${PAPER_SIZES[paper].label} · ${pages} ${pages === 1 ? "page" : "pages"}`
-              }
-            >
-              <ResumeDocument
-                theme={activeTheme}
-                profile={activeProfile}
-                paper={paper}
-                includeReferences={includeReferences}
-                language={language}
-                units={previewDraft.units}
-              />
-            </DocumentPreview>
-          </div>
+            }
+          />
         </div>
       )}
 

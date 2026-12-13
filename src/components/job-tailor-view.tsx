@@ -856,8 +856,16 @@ export function JobTailorView({
 
             {/* Action button */}
             <div className="flex items-center justify-end gap-3 border-t border-line pt-4">
+              {curationResult.draftId && (
+                <Link
+                  href={`/resume?draftId=${curationResult.draftId}`}
+                  className={buttonClassName("secondary", "md", "flex items-center gap-2")}
+                >
+                  <span>Customize Layout &amp; Theme</span>
+                </Link>
+              )}
               <Link
-                href="/applications"
+                href={curationResult.draftId ? `/applications?id=${curationResult.draftId}` : "/applications"}
                 className={buttonClassName("primary", "md", "flex items-center gap-2 hover:text-on-primary")}
               >
                 <span>View in Tailored Resumes</span>
@@ -1003,6 +1011,14 @@ export function JobTailorView({
                               <BarChart3 className="size-3.5 text-primary" />
                               <span>ATS Report</span>
                             </button>
+
+                            <Link
+                              href={`/resume?draftId=${draft.id}`}
+                              className={buttonClassName("secondary", "sm", "flex items-center gap-1 cursor-pointer")}
+                            >
+                              <Sparkles className="size-3 text-accent" />
+                              Customize
+                            </Link>
 
                             <Link
                               href={`/applications?id=${draft.id}`}

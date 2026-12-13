@@ -26,6 +26,7 @@ export default async function PrintBaseResumePage() {
         paper={paper}
         includeReferences={settings.includeReferences}
         language={settings.language}
+        layoutConfig={settings.resumeLayout}
       />
     </div>
   );

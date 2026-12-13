@@ -15,6 +15,7 @@ import { DEFAULT_PROFILE_DATA } from "./default-profile-data";
 import type { ProfileData } from "./profile";
 import { BUILT_IN_THEMES, type ThemeData } from "./themes";
 import { ActionError } from "./action";
+import type { ResumeLayoutConfig } from "./resume-layout";
 
 export { DEFAULT_PROFILE_DATA };
 
@@ -24,6 +25,7 @@ export interface AppSettings {
   includeReferences: boolean;
   pageLimit: "1" | "2" | "none";
   language: string | null;
+  resumeLayout?: ResumeLayoutConfig;
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {

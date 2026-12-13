@@ -2,7 +2,8 @@ import type { Unit } from "@/lib/application-data";
 import { ageLabel, ENGLISH_LABELS, languagesLine, type DocumentLabels } from "@/lib/document-labels";
 import { publicationHref, publicationLink } from "@/lib/citation";
 import { ageOn, formatDateRange, resumePublications, type Basics, type ProfileData } from "@/lib/profile";
-import { inEditorOrder, skillsText } from "@/lib/skill-groups";
+import { inEditorOrder, skillGroups, skillsText } from "@/lib/skill-groups";
+import { applyItemOrder, normalizeResumeLayout, type ResumeLayoutConfig } from "@/lib/resume-layout";
 
 // What a resume shows, worked out from the profile (the base resume) or from
 // a tailored document's units, so the renderer only has to lay it out.
@@ -85,13 +86,20 @@ export type ResumeOptions = {
   showPhoto?: boolean | null;
   /** For "Age N"; defaults to now. */
   today?: Date;
+  /** User-configured section ordering, visibility, contact ordering, and item ordering. */
+  layoutConfig?: ResumeLayoutConfig;
 };
 
 /** The separator between contact details on one line. */
 export const CONTACT_SEPARATOR = "  ·  ";
 
 /** Structured contact details in the order the resume header lists them. */
-export function structuredContacts(basics: Basics, today = new Date(), labels = ENGLISH_LABELS): ContactEntry[] {
+export function structuredContacts(
+  basics: Basics,
+  today = new Date(),
+  labels = ENGLISH_LABELS,
+  layoutConfig?: ResumeLayoutConfig,
+): ContactEntry[] {
   const age = basics.showAge ? ageOn(basics.dob, today) : null;
   const email = basics.email.trim();
   const phone = basics.phone.trim();
@@ -100,15 +108,20 @@ export function structuredContacts(basics: Basics, today = new Date(), labels = 
   const linkedin = basics.linkedin.trim();
   const github = (basics.github ?? "").trim();
 
-  const items: ContactEntry[] = [];
-  if (email) items.push({ kind: "email", text: email, href: `mailto:${email}`, label: email });
-  if (phone) items.push({ kind: "phone", text: phone });
-  if (location) items.push({ kind: "location", text: location });
-  if (website) items.push({ kind: "website", text: displayLink(website), href: publicationHref(website), label: "Website" });
-  if (linkedin) items.push({ kind: "linkedin", text: displayLink(linkedin), href: publicationHref(linkedin), label: "LinkedIn" });
-  if (github) items.push({ kind: "github", text: displayLink(github), href: publicationHref(github), label: "GitHub" });
-  if (age !== null) items.push({ kind: "age", text: ageLabel(age, labels) });
-  return items;
+  const byKey: Partial<Record<ContactEntry["kind"], ContactEntry>> = {};
+  if (email) byKey.email = { kind: "email", text: email, href: `mailto:${email}`, label: email };
+  if (phone) byKey.phone = { kind: "phone", text: phone };
+  if (location) byKey.location = { kind: "location", text: location };
+  if (website) byKey.website = { kind: "website", text: displayLink(website), href: publicationHref(website), label: "Website" };
+  if (linkedin) byKey.linkedin = { kind: "linkedin", text: displayLink(linkedin), href: publicationHref(linkedin), label: "LinkedIn" };
+  if (github) byKey.github = { kind: "github", text: displayLink(github), href: publicationHref(github), label: "GitHub" };
+  if (age !== null) byKey.age = { kind: "age", text: ageLabel(age, labels) };
+
+  const layout = normalizeResumeLayout(layoutConfig);
+  const hidden = new Set(layout.hiddenContacts);
+  return layout.contactOrder
+    .filter((key) => !hidden.has(key))
+    .flatMap((key) => (byKey[key] ? [byKey[key]!] : []));
 }
 
 /** Contact details in the order the resume header lists them. */
@@ -133,12 +146,17 @@ const lines = (text: string) =>
 /** What the resume shows, with its dates and levels in the words of `labels`. */
 export function resumeContent(
   profile: ProfileData,
-  { units, includeReferences = false, showPhoto, today = new Date() }: ResumeOptions = {},
+  { units, includeReferences = false, showPhoto, today = new Date(), layoutConfig }: ResumeOptions = {},
   labels: DocumentLabels = ENGLISH_LABELS,
 ): ResumeContent {
   const { basics } = profile;
-  const skillNames = new Map(profile.skills.map((skill) => [skill.id, skill.name]));
   const dates = { locale: labels.locale, present: labels.present };
+  const layout = normalizeResumeLayout(layoutConfig, includeReferences);
+  const hiddenSections = new Set(layout.hiddenSections);
+  const hiddenSkillSet = new Set(layout.hiddenSkillIds ?? []);
+  const visibleSkills = profile.skills.filter((skill) => !hiddenSkillSet.has(skill.id));
+  const skillNames = new Map(visibleSkills.map((skill) => [skill.id, skill.name]));
+  const showReferences = !hiddenSections.has("references");
 
   const experience = (entry: ProfileData["experience"][number], bullets: string) => ({
     id: entry.id,
@@ -148,7 +166,7 @@ export function resumeContent(
     descriptor: entry.descriptor.trim(),
     dates: formatDateRange(entry, dates),
     bullets: lines(bullets),
-    skills: entry.skillIds.flatMap((id) => skillNames.get(id) ?? []),
+    skills: layout.hideEntrySkills ? [] : entry.skillIds.flatMap((id) => skillNames.get(id) ?? []),
   });
   const project = (entry: ProfileData["projects"][number], bullets: string) => ({
     id: entry.id,
@@ -157,7 +175,7 @@ export function resumeContent(
     href: publicationHref(entry.link),
     dates: formatDateRange(entry, dates),
     bullets: lines(bullets),
-    skills: entry.skillIds.flatMap((id) => skillNames.get(id) ?? []),
+    skills: layout.hideEntrySkills ? [] : entry.skillIds.flatMap((id) => skillNames.get(id) ?? []),
   });
   const certification = (entry: any) => {
     const rawName = entry.name || (entry.citation ? entry.citation.replace(/\*\*/g, "").split(" — ")[0] : "");
@@ -190,23 +208,70 @@ export function resumeContent(
     notes: notes.trim(),
   });
 
+  const orderedExperienceEntries = applyItemOrder(
+    profile.experience,
+    (e) => e.id,
+    layout.itemOrder?.experience,
+    layout.hiddenItems?.experience,
+  );
+  const orderedProjectEntries = applyItemOrder(
+    profile.projects,
+    (p) => p.id,
+    layout.itemOrder?.projects,
+    layout.hiddenItems?.projects,
+  );
+  const orderedEducationEntries = applyItemOrder(
+    profile.education,
+    (e) => e.id,
+    layout.itemOrder?.education,
+    layout.hiddenItems?.education,
+  );
+
   const rawCerts = (profile.certifications && profile.certifications.length > 0)
     ? profile.certifications
     : (profile.publications || []);
-  const activeCertList = (rawCerts as any[]).filter((c) => c.onResumes && ((c.name && c.name.trim()) || (c.citation && c.citation.trim())));
+  const activeCertList = applyItemOrder(
+    (rawCerts as any[]).filter((c) => c.onResumes && ((c.name && c.name.trim()) || (c.citation && c.citation.trim()))),
+    (c) => c.id,
+    layout.itemOrder?.certifications,
+    layout.hiddenItems?.certifications,
+  );
   const renderedCerts = activeCertList.map(certification);
 
-  const contactEntries = structuredContacts(basics, today, labels);
+  const orderedSkillGroups = applyItemOrder(
+    skillGroups(inEditorOrder(visibleSkills)),
+    (g) => g.group.trim() || "__ungrouped__",
+    layout.itemOrder?.skills,
+    layout.hiddenItems?.skills,
+  );
+  const renderedSkillsText = skillsText(orderedSkillGroups.flatMap((g) => g.skills));
+
+  const orderedLanguageEntries = applyItemOrder(
+    profile.languages,
+    (l) => l.id,
+    layout.itemOrder?.languages,
+    layout.hiddenItems?.languages,
+  );
+  const renderedLanguagesText = languagesLine(orderedLanguageEntries, labels);
+
+  const orderedReferenceEntries = applyItemOrder(
+    profile.references,
+    (r) => r.id,
+    layout.itemOrder?.references,
+    layout.hiddenItems?.references,
+  );
+
+  const contactEntries = structuredContacts(basics, today, labels, layout);
   const content: ResumeContent = {
     name: basics.name.trim() || "Your name",
-    headline: basics.headline.trim(),
-    photo: profile.photo && (showPhoto ?? profile.photo.onResumes) ? profile.photo.src : null,
+    headline: layout.hideHeadline ? "" : basics.headline.trim(),
+    photo: !layout.hidePhoto && profile.photo && (showPhoto ?? profile.photo.onResumes) ? profile.photo.src : null,
     contacts: contactEntries.map((item) => item.text),
     contactEntries,
     summary: basics.summary.trim(),
-    experience: profile.experience.map((entry) => experience(entry, entry.bullets)),
-    projects: profile.projects.map((entry) => project(entry, entry.bullets)),
-    education: profile.education.map((entry) => education(entry, entry.notes)),
+    experience: orderedExperienceEntries.map((entry) => experience(entry, entry.bullets)),
+    projects: orderedProjectEntries.map((entry) => project(entry, entry.bullets)),
+    education: orderedEducationEntries.map((entry) => education(entry, entry.notes)),
     certifications: renderedCerts,
     publications: renderedCerts.map((c) => ({
       id: c.id,
@@ -215,10 +280,10 @@ export function resumeContent(
       href: c.href,
     })),
     // A line per group, as Profile → Skills shows them (#280).
-    skills: skillsText(inEditorOrder(profile.skills)),
-    languages: languagesLine(profile.languages, labels),
-    references: includeReferences
-      ? profile.references.map((reference) => ({
+    skills: renderedSkillsText,
+    languages: renderedLanguagesText,
+    references: showReferences
+      ? orderedReferenceEntries.map((reference) => ({
           id: reference.id,
           name: reference.name.trim(),
           role: [reference.relation, reference.company].map((part) => part.trim()).filter(Boolean).join(", "),
@@ -233,7 +298,7 @@ export function resumeContent(
     const text = (id: string) => units.find((unit) => unit.id === id)?.text;
 
     const headlineText = text("headline");
-    if (headlineText && headlineText.trim()) {
+    if (!layout.hideHeadline && headlineText && headlineText.trim()) {
       content.headline = headlineText.trim();
     }
     const summaryText = text("summary");
@@ -241,22 +306,26 @@ export function resumeContent(
       content.summary = summaryText.trim();
     }
 
-    // All skills are always present - never hidden or stripped
-    content.skills = skillsText(inEditorOrder(profile.skills));
+    content.skills = renderedSkillsText;
     const langText = text("languages");
-    content.languages = (langText && langText.trim()) ? langText.trim() : languagesLine(profile.languages, labels);
+    content.languages =
+      orderedLanguageEntries.length === 0
+        ? ""
+        : langText && langText.trim()
+          ? langText.trim()
+          : renderedLanguagesText;
 
-    content.experience = profile.experience.map((entry) => {
+    content.experience = orderedExperienceEntries.map((entry) => {
       const tailored = text(`experience:${entry.id}`);
       return experience(entry, tailored !== undefined ? tailored : entry.bullets);
     });
 
-    content.projects = profile.projects.map((entry) => {
+    content.projects = orderedProjectEntries.map((entry) => {
       const tailored = text(`project:${entry.id}`);
       return project(entry, tailored !== undefined ? tailored : entry.bullets);
     });
 
-    content.education = profile.education.map((entry) => {
+    content.education = orderedEducationEntries.map((entry) => {
       const tailored = text(`education:${entry.id}`);
       return education(entry, tailored !== undefined ? tailored : entry.notes);
     });

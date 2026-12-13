@@ -63,8 +63,9 @@ export async function generatePdfFromUrl({
       });
     }
 
-    // Wait until network is idle so all fonts, styles, and images are loaded
+    // Wait until network is idle and all bundled fonts are ready
     await page.goto(url, { waitUntil: "networkidle0", timeout: 30_000 });
+    await page.evaluate(() => document.fonts.ready);
 
     // Emulate print media for exact CSS print stylesheets
     await page.emulateMediaType("print");

@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { DocumentPreview } from "@/components/documents/document-preview";
 import { ResumeDocument } from "@/components/documents/resume-document";
 import { UnitFrame } from "@/components/documents/unit-frame";
+import { ResumeSectionsSidebar } from "@/components/resume-sections-sidebar";
 import { PageHeader } from "@/components/page-header";
 import { toast, toastResult } from "@/components/toast";
 import { Button, buttonClassName } from "@/components/ui/button";
@@ -16,11 +17,20 @@ import { saveFile } from "@/lib/save-file";
 import { pagesInWords } from "@/lib/settings";
 import { parseThemeFile, themeFile, themeFileName } from "@/lib/theme-file";
 import { PAPER_SIZES, printCss, type ThemeData } from "@/lib/themes";
+import type { ResumeLayoutConfig } from "@/lib/resume-layout";
 import { deleteTheme, duplicateTheme, importTheme, saveTheme, setBaseTheme } from "@/components/themes/actions";
 import { draftFrom, ThemeBuilder, type ThemeDraft } from "@/components/themes/theme-builder";
 import { ThemePicker } from "@/components/themes/theme-picker";
-import { Printer, Sparkles, SlidersHorizontal, ArrowLeft, RefreshCw, Check, Globe, UploadCloud, Download, Loader2 } from "lucide-react";
+import { Sparkles, Globe, UploadCloud, Download, Loader2, X, PanelLeft } from "lucide-react";
 import { CvImportModal } from "@/components/profile/cv-import-modal";
+
+export type TailoredDraftPatch = {
+  units?: { id: string; text: string }[];
+  theme_id?: string | null;
+  paper?: string | null;
+  language?: string | null;
+  layout?: ResumeLayoutConfig | null;
+};
 
 export type ResumeWorkspaceProps = {
   profile: ProfileData;
@@ -30,8 +40,13 @@ export type ResumeWorkspaceProps = {
   includeReferences?: boolean;
   maxPages?: number | null;
   language?: string | null;
+  initialLayout?: ResumeLayoutConfig | null;
+  tailoredDraftId?: string | null;
   tailoredUnits?: { id: string; text: string }[] | null;
   tailoredTarget?: { title: string; company: string } | null;
+  headerExtra?: ReactNode;
+  onClose?: () => void;
+  onDraftPatched?: (patch: TailoredDraftPatch) => void;
   onUpdateProfile?: (updated: ProfileData) => void;
   onNavigateToProfile?: () => void;
   onNavigateToTailor?: () => void;
@@ -59,8 +74,13 @@ export function ResumeWorkspace({
   includeReferences = false,
   maxPages = null,
   language: initialLanguage = null,
+  initialLayout = null,
+  tailoredDraftId = null,
   tailoredUnits = null,
   tailoredTarget = null,
+  headerExtra,
+  onClose,
+  onDraftPatched,
   onUpdateProfile,
   onNavigateToProfile,
   onNavigateToTailor,
@@ -69,6 +89,8 @@ export function ResumeWorkspace({
   const [baseId, setBaseId] = useState(baseThemeId);
   const [paper, setPaper] = useState<PaperSize>(initialPaper);
   const [language, setLanguage] = useState<string | null>(initialLanguage);
+  const [layoutConfig, setLayoutConfig] = useState<ResumeLayoutConfig | null>(initialLayout);
+  const [showSectionsPanel, setShowSectionsPanel] = useState(true);
   const [panel, setPanel] = useState<Panel>("themes");
   const [draft, setDraft] = useState<ThemeDraft | null>(null);
   const [saving, setSaving] = useState(false);
@@ -87,6 +109,23 @@ export function ResumeWorkspace({
   }, [tailoredUnits]);
 
   useEffect(() => {
+    setBaseId(baseThemeId);
+    savedId.current = pickedId.current = baseThemeId;
+  }, [baseThemeId]);
+
+  useEffect(() => {
+    setPaper(initialPaper);
+  }, [initialPaper]);
+
+  useEffect(() => {
+    setLanguage(initialLanguage);
+  }, [initialLanguage]);
+
+  useEffect(() => {
+    setLayoutConfig(initialLayout);
+  }, [initialLayout]);
+
+  useEffect(() => {
     if (tailoredTarget) {
       setActiveTailoredTarget(tailoredTarget);
     }
@@ -99,10 +138,54 @@ export function ResumeWorkspace({
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isDownloadingPdf, setIsDownloadingPdf] = useState(false);
 
+  const isTailoredMode = Boolean(tailoredDraftId && showTailored);
+
+  const persistTailoredPatch = async (patch: TailoredDraftPatch) => {
+    if (!tailoredDraftId) return false;
+    onDraftPatched?.(patch);
+    try {
+      const res = await fetch("/api/tailored-drafts", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: tailoredDraftId,
+          ...(patch.units !== undefined ? { units: patch.units } : {}),
+          ...(patch.theme_id !== undefined ? { themeId: patch.theme_id } : {}),
+          ...(patch.paper !== undefined ? { paper: patch.paper } : {}),
+          ...(patch.language !== undefined ? { language: patch.language } : {}),
+          ...(patch.layout !== undefined ? { layout: patch.layout } : {}),
+        }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const persistBaseSettings = async (patch: {
+    resumeLayout?: ResumeLayoutConfig;
+    baseThemeId?: string;
+    paper?: "A4" | "LETTER";
+    language?: string | null;
+  }) => {
+    try {
+      await fetch("/api/resume-layout", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+    } catch {
+      // ignore transient network errors
+    }
+  };
+
   const handleDownloadPdf = async () => {
     setIsDownloadingPdf(true);
     try {
-      const res = await fetch("/api/export-pdf?type=base");
+      const endpoint = isTailoredMode
+        ? `/api/export-pdf?type=tailored&id=${encodeURIComponent(tailoredDraftId!)}`
+        : "/api/export-pdf?type=base";
+      const res = await fetch(endpoint);
       if (!res.ok) {
         const data = await res.json().catch(() => null);
         throw new Error(data?.error || "Failed to generate PDF.");
@@ -167,20 +250,29 @@ export function ResumeWorkspace({
     if (id === baseId) return;
     setBaseId(id);
     pickedId.current = id;
+    if (isTailoredMode) {
+      const ok = await persistTailoredPatch({ theme_id: id });
+      if (ok) savedId.current = id;
+      else toast("Could not save theme for tailored resume.");
+      return;
+    }
     const result = toastResult(await setBaseTheme({ id }));
     if (result.ok) savedId.current = id;
     else if (pickedId.current === id) setBaseId(savedId.current);
   };
 
-  const addTheme = (added: ThemeData) => {
+  const addTheme = async (added: ThemeData) => {
     setThemes((current) => [...current, added]);
     setBaseId(added.id);
     savedId.current = pickedId.current = added.id;
+    if (isTailoredMode) {
+      await persistTailoredPatch({ theme_id: added.id });
+    }
   };
 
   const duplicate = async () => {
     const result = toastResult(await duplicateTheme({ id: base.id }));
-    if (result.ok) addTheme(result.data);
+    if (result.ok) await addTheme(result.data);
   };
 
   const exportFile = () =>
@@ -191,7 +283,7 @@ export function ResumeWorkspace({
     try {
       const text = await file.text();
       const result = toastResult(await importTheme({ text }));
-      if (result.ok) addTheme(result.data);
+      if (result.ok) await addTheme(result.data);
     } catch {
       toast("Could not read theme file.");
     }
@@ -203,6 +295,9 @@ export function ResumeWorkspace({
     setThemes((current) => current.filter((entry) => entry.id !== t.id));
     setBaseId("editorial");
     savedId.current = pickedId.current = "editorial";
+    if (isTailoredMode) {
+      await persistTailoredPatch({ theme_id: "editorial" });
+    }
   };
 
   const saveDraft = async () => {
@@ -219,7 +314,37 @@ export function ResumeWorkspace({
     );
     setBaseId(saved.id);
     savedId.current = pickedId.current = saved.id;
+    if (isTailoredMode) {
+      await persistTailoredPatch({ theme_id: saved.id });
+    }
     openPanel("themes", true);
+  };
+
+  const handleLayoutChange = (nextLayout: ResumeLayoutConfig) => {
+    setLayoutConfig(nextLayout);
+    if (isTailoredMode) {
+      void persistTailoredPatch({ layout: nextLayout });
+    } else {
+      void persistBaseSettings({ resumeLayout: nextLayout });
+    }
+  };
+
+  const handlePaperChange = (nextPaper: PaperSize) => {
+    setPaper(nextPaper);
+    if (isTailoredMode) {
+      void persistTailoredPatch({ paper: nextPaper });
+    } else {
+      void persistBaseSettings({ paper: nextPaper });
+    }
+  };
+
+  const handleLanguageChange = (nextLang: string | null) => {
+    setLanguage(nextLang);
+    if (isTailoredMode) {
+      void persistTailoredPatch({ language: nextLang ?? "" });
+    } else {
+      void persistBaseSettings({ language: nextLang });
+    }
   };
 
   // Trigger flash animation for unit
@@ -239,21 +364,31 @@ export function ResumeWorkspace({
     const isTailoredActive = showTailored && Boolean(activeTailoredUnits);
 
     if (isTailoredActive && activeTailoredUnits) {
-      // Update tailored units override
+      // Update tailored units override and persist to DB if editing a saved draft
       const updated = activeTailoredUnits.some((u) => u.id === unitId)
         ? activeTailoredUnits.map((u) => (u.id === unitId ? { ...u, text: newText } : u))
         : [...activeTailoredUnits, { id: unitId, text: newText }];
       setActiveTailoredUnits(updated);
       setEditingUnitId(null);
       triggerFlash(unitId);
-      toast("Saved tailored update.");
+      if (tailoredDraftId) {
+        const ok = await persistTailoredPatch({ units: updated });
+        toast(ok ? "Saved tailored changes." : "Updated preview (failed to persist to server).");
+      } else {
+        toast("Saved tailored update.");
+      }
       return;
     }
 
     // Save directly to profile
     let updatedProfile = { ...workspaceProfile };
 
-    if (unitId === "summary") {
+    if (unitId === "headline") {
+      updatedProfile = {
+        ...updatedProfile,
+        basics: { ...updatedProfile.basics, headline: newText },
+      };
+    } else if (unitId === "summary") {
       updatedProfile = {
         ...updatedProfile,
         basics: { ...updatedProfile.basics, summary: newText },
@@ -326,7 +461,8 @@ export function ResumeWorkspace({
     }
 
     if (!initialText) {
-      if (id === "summary") initialText = workspaceProfile.basics.summary;
+      if (id === "headline") initialText = workspaceProfile.basics.headline;
+      else if (id === "summary") initialText = workspaceProfile.basics.summary;
       else if (id.startsWith("project:")) {
         const p = workspaceProfile.projects.find((item) => item.id === id.replace("project:", ""));
         initialText = p?.bullets ?? "";
@@ -371,6 +507,26 @@ export function ResumeWorkspace({
         }
         actions={
           <div className="flex items-center gap-2 flex-wrap">
+            {onClose && (
+              <Button variant="secondary" size="sm" onClick={onClose} className="flex items-center gap-1">
+                <X className="size-3.5" />
+                <span>Close</span>
+              </Button>
+            )}
+
+            {headerExtra}
+
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowSectionsPanel((v) => !v)}
+              className="flex items-center gap-1.5 cursor-pointer"
+              title="Toggle sections and field ordering panel"
+            >
+              <PanelLeft className="size-3.5 text-primary" />
+              <span>{showSectionsPanel ? "Hide Sections" : "Sections"}</span>
+            </Button>
+
             {currentTarget && (
               <div className="flex items-center gap-2 rounded-control border border-line-card bg-card px-3 py-1 text-control">
                 <Sparkles className="size-3.5 text-accent" />
@@ -393,7 +549,7 @@ export function ResumeWorkspace({
               <select
                 aria-label="Resume Language"
                 value={language ?? ""}
-                onChange={(e) => setLanguage(e.target.value || null)}
+                onChange={(e) => handleLanguageChange(e.target.value || null)}
                 className="bg-transparent text-xs text-ink focus:outline-none cursor-pointer"
               >
                 {LANGUAGES.map((l) => (
@@ -410,7 +566,7 @@ export function ResumeWorkspace({
                 <button
                   key={p}
                   type="button"
-                  onClick={() => setPaper(p)}
+                  onClick={() => handlePaperChange(p)}
                   className={`rounded-[6px] px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
                     paper === p ? "bg-primary text-on-primary font-semibold" : "text-muted hover:text-ink"
                   }`}
@@ -420,16 +576,18 @@ export function ResumeWorkspace({
               ))}
             </div>
 
-            <Button
-              variant="secondary"
-              onClick={() => setIsImportModalOpen(true)}
-              className="flex items-center gap-1.5 cursor-pointer"
-            >
-              <UploadCloud className="size-3.5 text-primary" />
-              <span>Import CV</span>
-            </Button>
+            {!isTailoredMode && (
+              <Button
+                variant="secondary"
+                onClick={() => setIsImportModalOpen(true)}
+                className="flex items-center gap-1.5 cursor-pointer"
+              >
+                <UploadCloud className="size-3.5 text-primary" />
+                <span>Import CV</span>
+              </Button>
+            )}
 
-            {onNavigateToProfile ? (
+            {!onClose && (onNavigateToProfile ? (
               <Button variant="secondary" onClick={onNavigateToProfile}>
                 Edit profile & projects
               </Button>
@@ -437,7 +595,7 @@ export function ResumeWorkspace({
               <Link href="/profile" className={buttonClassName("secondary")}>
                 Edit profile & projects
               </Link>
-            )}
+            ))}
 
             <Button
               variant="primary"
@@ -461,8 +619,16 @@ export function ResumeWorkspace({
         }
       />
 
-      <div className="@container flex flex-1 flex-wrap border-t border-line overflow-hidden print:overflow-visible print:border-none print:block">
+      <div className="@container flex flex-1 flex-wrap lg:flex-nowrap border-t border-line overflow-hidden print:overflow-visible print:border-none print:block">
         <style>{printCss(theme, paper)}</style>
+        {showSectionsPanel && (
+          <ResumeSectionsSidebar
+            profile={workspaceProfile}
+            layout={layoutConfig}
+            includeReferences={includeReferences}
+            onChange={handleLayoutChange}
+          />
+        )}
         <DocumentPreview
           label={theme.name}
           meta={(pages) => `${PAPER_SIZES[paper].label} · ${pages} ${pages === 1 ? "page" : "pages"}`}
@@ -509,6 +675,7 @@ export function ResumeWorkspace({
             paper={paper}
             includeReferences={includeReferences}
             language={language}
+            layoutConfig={layoutConfig ?? undefined}
             units={units}
             renderUnit={renderUnit}
           />

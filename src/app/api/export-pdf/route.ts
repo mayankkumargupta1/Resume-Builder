@@ -24,14 +24,14 @@ export async function GET(req: Request) {
 
     const host = req.headers.get("x-forwarded-host") || req.headers.get("host") || "localhost:3000";
     const protocol = req.headers.get("x-forwarded-proto") || "http";
-    const cookieDomain = host.split(":")[0];
-
-    const profile = await loadProfile(user.id);
-    const candidateName = profile.basics.name?.trim() || user.name?.trim() || "Resume";
-    let sanitizedName = candidateName.replace(/[^a-zA-Z0-9_\-]/g, "_") || "Resume";
+    const requestOrigin = `${protocol}://${host}`;
+    const internalBase = (
+      process.env.INTERNAL_APP_URL ||
+      (process.env.PORT ? `http://127.0.0.1:${process.env.PORT}` : requestOrigin)
+    ).replace(/\/+$/, "");
 
     let targetPath = "/print/base";
-    let filename = `${sanitizedName}_Resume.pdf`;
+    let filename = "Resume.pdf";
 
     if (type === "tailored") {
       if (!draftId) {
@@ -52,12 +52,18 @@ export async function GET(req: Request) {
       targetPath = `/print/tailored/${draftId}`;
       const draftOwnerProfile = await loadProfile(draft.user_id);
       const ownerCandidateName = draftOwnerProfile.basics.name?.trim() || "Candidate";
-      sanitizedName = ownerCandidateName.replace(/[^a-zA-Z0-9_\-]/g, "_") || "Candidate";
+      const sanitizedName = ownerCandidateName.replace(/[^a-zA-Z0-9_\-]/g, "_") || "Candidate";
       const company = draft.company?.trim().replace(/[^a-zA-Z0-9_\-]/g, "_") || "Tailored";
       filename = `${sanitizedName}_${company}_Resume.pdf`;
+    } else {
+      const profile = await loadProfile(user.id);
+      const candidateName = profile.basics.name?.trim() || user.name?.trim() || "Resume";
+      const sanitizedName = candidateName.replace(/[^a-zA-Z0-9_\-]/g, "_") || "Resume";
+      filename = `${sanitizedName}_Resume.pdf`;
     }
 
-    const targetUrl = `${protocol}://${host}${targetPath}`;
+    const targetUrl = `${internalBase}${targetPath}`;
+    const cookieDomain = new URL(targetUrl).hostname;
 
     const pdfBuffer = await generatePdfFromUrl({
       url: targetUrl,

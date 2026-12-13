@@ -8,6 +8,7 @@ import { documentLabels } from "@/lib/document-labels";
 import { documentLanguage } from "@/lib/document-language";
 import type { ProfileData } from "@/lib/profile";
 import { displayLink, resumeContent, type ResumeContent, type ResumeOptions } from "@/lib/resume-content";
+import { normalizeResumeLayout, type ResumeSectionKey } from "@/lib/resume-layout";
 import { skillLine } from "@/lib/skill-groups";
 import { PHOTO_SHAPES, resolveTheme, type ThemeData } from "@/lib/themes";
 
@@ -48,62 +49,50 @@ export function ResumeDocument({ theme, profile, paper, layout, language, render
   const resolved = resolveTheme(theme, layout);
   const labels = documentLabels(language);
   const content = resumeContent(profile, options, labels);
+  const normalizedLayout = normalizeResumeLayout(options.layoutConfig, options.includeReferences);
+  const hiddenSections = new Set(normalizedLayout.hiddenSections);
   const { lang, dir } = documentLanguage(language, sampleText(content));
   const { shape, position } = resolved.photo;
   const photo = (size: "header" | "sidebar", className?: string) =>
     content.photo && <ResumePhoto key="photo" src={content.photo} name={content.name} shape={shape} size={size} className={className} />;
 
-  const sidebar = [
-    position === PhotoPosition.SIDEBAR && photo("sidebar"),
-    resolved.split && content.contactEntries.length > 0 && (
-      <DocumentSection key="contact" title={labels.contact}>
-        <ul className={styles.contactList}>
-          {content.contactEntries.map((item, index) => (
-            <li key={index}>
-              <ContactItemView item={item} embedLinks={resolved.embedLinks} />
-            </li>
-          ))}
-        </ul>
-      </DocumentSection>
-    ),
-    content.skills && (
-      <DocumentSection key="skills" title={resolved.otherSectionTitle ? "Other" : labels.skills}>
-        {renderUnit({ id: "skills", children: <SkillLines text={content.skills} bullet={resolved.bulletSkills} /> })}
-      </DocumentSection>
-    ),
-    content.languages && (
-      <DocumentSection key="languages" title={labels.languages}>
-        {renderUnit({
-          id: "languages",
-          children: resolved.bulletSkills ? (
-            <ul className={styles.bullets}>
-              <li>
-                <strong className={styles.skillLabel}>{labels.languages}: </strong>
-                <span>{content.languages}</span>
-              </li>
-            </ul>
-          ) : (
-            <p>{content.languages}</p>
-          ),
-        })}
-      </DocumentSection>
-    ),
-  ].filter(Boolean);
+  const skillsSection = !hiddenSections.has("skills") && content.skills && (
+    <DocumentSection key="skills" title={resolved.otherSectionTitle ? "Other" : labels.skills}>
+      {renderUnit({ id: "skills", children: <SkillLines text={content.skills} bullet={resolved.bulletSkills} /> })}
+    </DocumentSection>
+  );
 
-  const main = [
-    content.summary && (
-      <DocumentSection key="summary" title={labels.profile}>
-        {renderUnit({
-          id: "summary",
-          children: (
-            <p className={styles.summary}>
-              <LinkedText text={content.summary} embedLinks={resolved.embedLinks} />
-            </p>
-          ),
-        })}
-      </DocumentSection>
-    ),
-    content.experience.length > 0 && (
+  const languagesSection = !hiddenSections.has("languages") && content.languages && (
+    <DocumentSection key="languages" title={labels.languages}>
+      {renderUnit({
+        id: "languages",
+        children: resolved.bulletSkills ? (
+          <ul className={styles.bullets}>
+            <li>
+              <strong className={styles.skillLabel}>{labels.languages}: </strong>
+              <span>{content.languages}</span>
+            </li>
+          </ul>
+        ) : (
+          <p>{content.languages}</p>
+        ),
+      })}
+    </DocumentSection>
+  );
+
+  const summarySection = !hiddenSections.has("summary") && content.summary && (
+    <DocumentSection key="summary" title={labels.profile}>
+      {renderUnit({
+        id: "summary",
+        children: (
+          <p className={styles.summary}>
+            <LinkedText text={content.summary} embedLinks={resolved.embedLinks} />
+          </p>
+        ),
+      })}
+    </DocumentSection>
+  );
+  const experienceSection = !hiddenSections.has("experience") && content.experience.length > 0 && (
       <DocumentSection key="experience" title={labels.experience}>
         {content.experience.map((role) => (
           <Fragment key={role.id}>
@@ -141,8 +130,8 @@ export function ResumeDocument({ theme, profile, paper, layout, language, render
           </Fragment>
         ))}
       </DocumentSection>
-    ),
-    content.projects.length > 0 && (
+    );
+  const projectsSection = !hiddenSections.has("projects") && content.projects.length > 0 && (
       <DocumentSection key="projects" title={labels.projects}>
         {content.projects.map((project) => {
           const linkedName =
@@ -214,8 +203,8 @@ export function ResumeDocument({ theme, profile, paper, layout, language, render
           );
         })}
       </DocumentSection>
-    ),
-    content.education.length > 0 && (
+    );
+  const educationSection = !hiddenSections.has("education") && content.education.length > 0 && (
       <DocumentSection key="education" title={labels.education}>
         {content.education.map((entry) => (
           <Fragment key={entry.id}>
@@ -256,8 +245,8 @@ export function ResumeDocument({ theme, profile, paper, layout, language, render
           </Fragment>
         ))}
       </DocumentSection>
-    ),
-    (content.certifications?.length > 0 || content.publications?.length > 0) && (
+    );
+  const certificationsSection = !hiddenSections.has("certifications") && (content.certifications?.length > 0 || content.publications?.length > 0) && (
       <DocumentSection key="certifications" title={labels.certifications || labels.publications || "Certifications"}>
         {content.certifications && content.certifications.length > 0
           ? content.certifications.map((entry) => {
@@ -339,8 +328,8 @@ export function ResumeDocument({ theme, profile, paper, layout, language, render
               </Fragment>
             ))}
       </DocumentSection>
-    ),
-    content.references.length > 0 && (
+    );
+  const referencesSection = !hiddenSections.has("references") && content.references.length > 0 && (
       <DocumentSection key="references" title={labels.references}>
         <div className={styles.references}>
           {content.references.map((reference) => (
@@ -352,14 +341,50 @@ export function ResumeDocument({ theme, profile, paper, layout, language, render
           ))}
         </div>
       </DocumentSection>
+    );
+
+  const sectionMap: Partial<Record<ResumeSectionKey, ReactNode>> = {
+    summary: summarySection,
+    experience: experienceSection,
+    projects: projectsSection,
+    education: educationSection,
+    certifications: certificationsSection,
+    skills: skillsSection,
+    languages: languagesSection,
+    references: referencesSection,
+  };
+
+  const SIDEBAR_KEYS = new Set<ResumeSectionKey>(["skills", "languages"]);
+
+  const sidebar = [
+    position === PhotoPosition.SIDEBAR && photo("sidebar"),
+    resolved.split && content.contactEntries.length > 0 && (
+      <DocumentSection key="contact" title={labels.contact}>
+        <ul className={styles.contactList}>
+          {content.contactEntries.map((item, index) => (
+            <li key={index}>
+              <ContactItemView item={item} embedLinks={resolved.embedLinks} />
+            </li>
+          ))}
+        </ul>
+      </DocumentSection>
     ),
+    ...normalizedLayout.sectionOrder
+      .filter((key) => SIDEBAR_KEYS.has(key))
+      .map((key) => sectionMap[key])
+      .filter(Boolean),
   ].filter(Boolean);
+
+  const main = normalizedLayout.sectionOrder
+    .filter((key) => !resolved.split || !SIDEBAR_KEYS.has(key))
+    .map((key) => sectionMap[key])
+    .filter(Boolean);
 
   // Reading order matches what you see: the sidebar comes first in sidebar
   // layouts (and keeps its column even when empty) unless it's at the end of
   // the line, and its sections follow the main ones in a single column.
   const columns = !resolved.split
-    ? [main, sidebar].filter((sections) => sections.length > 0)
+    ? [main].filter((sections) => sections.length > 0)
     : resolved.sidebarEnd
       ? [main, sidebar]
       : [sidebar, main];
@@ -369,7 +394,11 @@ export function ResumeDocument({ theme, profile, paper, layout, language, render
   const title = (
     <>
       <h1 className={styles.name}>{content.name}</h1>
-      {content.headline && <p className={styles.headline}>{content.headline}</p>}
+      {content.headline &&
+        renderUnit({
+          id: "headline",
+          children: <p className={styles.headline}>{content.headline}</p>,
+        })}
       {!resolved.split && content.contactEntries.length > 0 && (
         <ContactLine
           items={content.contactEntries}

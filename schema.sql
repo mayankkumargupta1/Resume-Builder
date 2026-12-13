@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS user_settings (
   language TEXT,
   include_references BOOLEAN NOT NULL DEFAULT FALSE,
   page_limit TEXT NOT NULL DEFAULT 'none',
+  layout_json JSONB NOT NULL DEFAULT '{}'::jsonb,
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -72,6 +73,10 @@ CREATE TABLE IF NOT EXISTS tailored_drafts (
   match_score INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'generated', -- 'generated', 'applied', 'interviewing', 'offered', 'rejected', 'archived'
   notes TEXT NOT NULL DEFAULT '',
+  theme_id TEXT,
+  paper TEXT,
+  language TEXT,
+  layout_json JSONB NOT NULL DEFAULT '{}'::jsonb,
   units_json JSONB NOT NULL DEFAULT '[]'::jsonb,
   analysis_json JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),

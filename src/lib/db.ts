@@ -6,6 +6,7 @@ import { createEmptyProfile } from "./default-profile-data";
 import type { ProfileData } from "./profile";
 import { BUILT_IN_THEMES, type ThemeData } from "./themes";
 import type { AppSettings } from "./profile-store";
+import type { ResumeLayoutConfig } from "./resume-layout";
 
 type Queryable = Pick<Pool, "query">;
 
@@ -81,6 +82,15 @@ async function runSchemaAndSeed(): Promise<void> {
       await client.query("ALTER TABLE tailored_drafts ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'generated'");
       await client.query("ALTER TABLE tailored_drafts ADD COLUMN IF NOT EXISTS notes TEXT NOT NULL DEFAULT ''");
       await client.query("ALTER TABLE tailored_drafts ADD COLUMN IF NOT EXISTS generation_id TEXT");
+      await client.query("ALTER TABLE tailored_drafts ADD COLUMN IF NOT EXISTS theme_id TEXT");
+      await client.query("ALTER TABLE tailored_drafts ADD COLUMN IF NOT EXISTS paper TEXT");
+      await client.query("ALTER TABLE tailored_drafts ADD COLUMN IF NOT EXISTS language TEXT");
+      await client.query(
+        "ALTER TABLE tailored_drafts ADD COLUMN IF NOT EXISTS layout_json JSONB NOT NULL DEFAULT '{}'::jsonb"
+      );
+      await client.query(
+        "ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS layout_json JSONB NOT NULL DEFAULT '{}'::jsonb"
+      );
       await client.query("CREATE INDEX IF NOT EXISTS idx_tailored_drafts_generation_id ON tailored_drafts(generation_id)");
       await client.query(
         "ALTER TABLE profiles ADD COLUMN IF NOT EXISTS certifications_json JSONB NOT NULL DEFAULT '[]'::jsonb"
@@ -216,6 +226,8 @@ function mapUserRow(row: any): UserRecord {
 }
 
 function mapTailoredDraftRow(r: any): TailoredDraftRecord {
+  const rawLayout = parseJsonCol<ResumeLayoutConfig | null>(r.layout_json, null);
+  const hasLayout = rawLayout && typeof rawLayout === "object" && Object.keys(rawLayout).length > 0;
   return {
     id: r.id,
     user_id: r.user_id,
@@ -226,6 +238,10 @@ function mapTailoredDraftRow(r: any): TailoredDraftRecord {
     match_score: Number(r.match_score ?? 0),
     status: r.status || "generated",
     notes: r.notes || "",
+    theme_id: r.theme_id ?? null,
+    paper: r.paper ?? null,
+    language: r.language ?? null,
+    layout: hasLayout ? rawLayout : null,
     units: parseJsonCol<{ id: string; text: string }[]>(r.units_json, []),
     analysis: parseJsonCol<any>(r.analysis_json, {}),
     created_at: toIsoString(r.created_at),
@@ -574,12 +590,15 @@ export async function getUserSettings(userId: string): Promise<AppSettings> {
       language: null,
     };
   }
+  const rawLayout = parseJsonCol<ResumeLayoutConfig | null>(row.layout_json, null);
+  const hasLayout = rawLayout && typeof rawLayout === "object" && Object.keys(rawLayout).length > 0;
   return {
     baseThemeId: row.base_theme_id || "editorial",
     paper: row.paper === "A4" ? "A4" : "LETTER",
     includeReferences: Boolean(row.include_references),
     pageLimit: row.page_limit || "none",
     language: row.language || null,
+    ...(hasLayout ? { resumeLayout: rawLayout } : {}),
   };
 }
 
@@ -590,14 +609,15 @@ async function saveUserSettingsWithQueryable(
 ): Promise<void> {
   await q.query(
     `INSERT INTO user_settings (
-      user_id, base_theme_id, paper, language, include_references, page_limit, updated_at
-    ) VALUES ($1, $2, $3, $4, $5, $6, NOW())
+      user_id, base_theme_id, paper, language, include_references, page_limit, layout_json, updated_at
+    ) VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, NOW())
     ON CONFLICT (user_id) DO UPDATE SET
       base_theme_id = EXCLUDED.base_theme_id,
       paper = EXCLUDED.paper,
       language = EXCLUDED.language,
       include_references = EXCLUDED.include_references,
       page_limit = EXCLUDED.page_limit,
+      layout_json = EXCLUDED.layout_json,
       updated_at = NOW()`,
     [
       userId,
@@ -606,6 +626,7 @@ async function saveUserSettingsWithQueryable(
       settings.language || null,
       Boolean(settings.includeReferences),
       settings.pageLimit,
+      toJsonParam(settings.resumeLayout || {}),
     ]
   );
 }
@@ -626,6 +647,10 @@ export interface TailoredDraftRecord {
   match_score: number;
   status: string;
   notes: string;
+  theme_id?: string | null;
+  paper?: string | null;
+  language?: string | null;
+  layout?: ResumeLayoutConfig | null;
   units: { id: string; text: string }[];
   analysis: any;
   created_at: string;
@@ -722,6 +747,11 @@ export async function updateTailoredDraft(
     company?: string;
     analysis?: any;
     match_score?: number;
+    units?: { id: string; text: string }[];
+    theme_id?: string | null;
+    paper?: string | null;
+    language?: string | null;
+    layout?: ResumeLayoutConfig | null;
   },
   isAdmin: boolean = false
 ): Promise<boolean> {
@@ -747,12 +777,19 @@ export async function updateTailoredDraft(
       updates.match_score !== undefined
         ? Math.round(Number(updates.match_score))
         : existing.match_score;
+    const nextUnits = updates.units !== undefined ? updates.units : existing.units;
+    const nextThemeId = updates.theme_id !== undefined ? updates.theme_id : (existing.theme_id ?? null);
+    const nextPaper = updates.paper !== undefined ? updates.paper : (existing.paper ?? null);
+    const nextLanguage = updates.language !== undefined ? updates.language : (existing.language ?? null);
+    const nextLayout = updates.layout !== undefined ? updates.layout : (existing.layout ?? null);
 
     const updateRes = isAdmin
       ? await client.query(
           `UPDATE tailored_drafts
-           SET status = $1, notes = $2, title = $3, company = $4, analysis_json = $5::jsonb, match_score = $6, updated_at = NOW()
-           WHERE id = $7`,
+           SET status = $1, notes = $2, title = $3, company = $4, analysis_json = $5::jsonb,
+               match_score = $6, units_json = $7::jsonb, theme_id = $8, paper = $9, language = $10,
+               layout_json = $11::jsonb, updated_at = NOW()
+           WHERE id = $12`,
           [
             nextStatus,
             nextNotes,
@@ -760,13 +797,20 @@ export async function updateTailoredDraft(
             nextCompany,
             toJsonParam(nextAnalysis),
             nextMatchScore,
+            toJsonParam(nextUnits),
+            nextThemeId,
+            nextPaper,
+            nextLanguage,
+            toJsonParam(nextLayout || {}),
             draftId,
           ]
         )
       : await client.query(
           `UPDATE tailored_drafts
-           SET status = $1, notes = $2, title = $3, company = $4, analysis_json = $5::jsonb, match_score = $6, updated_at = NOW()
-           WHERE id = $7 AND user_id = $8`,
+           SET status = $1, notes = $2, title = $3, company = $4, analysis_json = $5::jsonb,
+               match_score = $6, units_json = $7::jsonb, theme_id = $8, paper = $9, language = $10,
+               layout_json = $11::jsonb, updated_at = NOW()
+           WHERE id = $12 AND user_id = $13`,
           [
             nextStatus,
             nextNotes,
@@ -774,6 +818,11 @@ export async function updateTailoredDraft(
             nextCompany,
             toJsonParam(nextAnalysis),
             nextMatchScore,
+            toJsonParam(nextUnits),
+            nextThemeId,
+            nextPaper,
+            nextLanguage,
+            toJsonParam(nextLayout || {}),
             draftId,
             userId,
           ]
